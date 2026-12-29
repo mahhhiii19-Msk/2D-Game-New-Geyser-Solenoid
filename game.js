@@ -64,6 +64,26 @@ const CONFIG = Object.freeze({
     TUTORIAL_DONE_DISPLAY: 2.8,
   },
 
+  PRESSURE: {
+    MIN: 0,
+    MAX: 100,
+    WARNING_AT: 55,           // 0..54 SAFE, 55..79 WARNING, 80..100 CRITICAL
+    CRITICAL_AT: 80,
+    START_L1: 24,
+    START_L2: 34,
+    AMBIENT_RATE_L1: 1.05,    // Gentle PSI/sec rise during active play
+    AMBIENT_RATE_L2: 1.65,
+    PERFECT_RELIEF: -18,      // Green full-beat solenoid activation vents pressure
+    GOOD_RELIEF: -10,         // Amber half-beat solenoid activation vents pressure
+    LOCK_BONUS_RELIEF: -12,   // Sealing a magnetic pin lock relieves chamber pressure
+    MISS_SPIKE: 12,           // Timing miss causes a pressure spike
+    GEYSER_SURGE: 5,          // Riding a geyser vents steam into the manifold
+    HAZARD_SPIKE: 10,         // Getting hit by scalding steam raises pressure
+    OVERPRESSURE_DAMAGE: 15,  // Integrity penalty when gauge hits 100 PSI
+    OVERPRESSURE_RESET: 62,   // Safe drop after emergency pressure release
+    OVERPRESSURE_GRACE: 2.0,  // Seconds before another overpressure event can trigger
+  },
+
   LEVEL_TRANSITION_DELAY: 1.5,
 
   COLORS: {
@@ -1746,6 +1766,101 @@ class PressurePulseSystem {
 }
 
 /* -------------------------------------------------------------------------
+   8b. GeothermalPressureSystem — Central Boiler Pressure & Zone Alerts
+   ------------------------------------------------------------------------- */
+class GeothermalPressureSystem {
+  constructor() {
+    this.reset(CONFIG.PRESSURE.START_L1, CONFIG.PRESSURE.AMBIENT_RATE_L1);
+  }
+
+  reset(initialValue = CONFIG.PRESSURE.START_L1, ambientRate = CONFIG.PRESSURE.AMBIENT_RATE_L1) {
+    this.value = clamp(initialValue, CONFIG.PRESSURE.MIN, CONFIG.PRESSURE.MAX);
+    this.displayValue = this.value;
+    this.ambientRate = ambientRate;
+    this.lastDelta = 0;
+    this.lastReason = "NOMINAL";
+    this.feedbackTimer = 0;
+    this.flashTimer = 0;
+    this.overpressureGrace = 0;
+    this.overpressureCount = 0;
+    this.criticalPulse = 0;
+  }
+
+  getZone() {
+    if (this.value >= CONFIG.PRESSURE.CRITICAL_AT) {
+      return "CRITICAL";
+    }
+    if (this.value >= CONFIG.PRESSURE.WARNING_AT) {
+      return "WARNING";
+    }
+    return "SAFE";
+  }
+
+  getZoneColor() {
+    const zone = this.getZone();
+    if (zone === "CRITICAL") {
+      return CONFIG.COLORS.hazard;
+    }
+    if (zone === "WARNING") {
+      return CONFIG.COLORS.hazardWarn;
+    }
+    return CONFIG.COLORS.emerald;
+  }
+
+  /** Adjusts pressure and records a clear cause label for the gauge feedback pill. */
+  adjust(delta, reason) {
+    const prev = this.value;
+    this.value = clamp(this.value + delta, CONFIG.PRESSURE.MIN, CONFIG.PRESSURE.MAX);
+    const actual = Math.round(this.value - prev);
+    this.lastDelta = actual !== 0 ? actual : Math.round(delta);
+    this.lastReason = reason || (delta < 0 ? "PRESSURE VENTED" : "PRESSURE RISE");
+    this.feedbackTimer = 2.0;
+    this.flashTimer = 0.65;
+
+    if (this.value >= CONFIG.PRESSURE.MAX && this.overpressureGrace <= 0) {
+      return true; // Caller triggers emergency overpressure release
+    }
+    return false;
+  }
+
+  triggerOverpressureRelease() {
+    this.overpressureCount += 1;
+    this.value = CONFIG.PRESSURE.OVERPRESSURE_RESET;
+    this.lastDelta = CONFIG.PRESSURE.OVERPRESSURE_RESET - CONFIG.PRESSURE.MAX;
+    this.lastReason = "OVERPRESSURE VENT!";
+    this.feedbackTimer = 2.5;
+    this.flashTimer = 1.0;
+    this.overpressureGrace = CONFIG.PRESSURE.OVERPRESSURE_GRACE;
+  }
+
+  update(dt, isActive) {
+    if (this.overpressureGrace > 0) {
+      this.overpressureGrace = Math.max(0, this.overpressureGrace - dt);
+    }
+    if (this.feedbackTimer > 0) {
+      this.feedbackTimer = Math.max(0, this.feedbackTimer - dt);
+    }
+    if (this.flashTimer > 0) {
+      this.flashTimer = Math.max(0, this.flashTimer - dt * 1.8);
+    }
+
+    let overpressured = false;
+    if (isActive && this.ambientRate > 0) {
+      this.value = clamp(this.value + this.ambientRate * dt, CONFIG.PRESSURE.MIN, CONFIG.PRESSURE.MAX);
+      if (this.value >= CONFIG.PRESSURE.MAX && this.overpressureGrace <= 0) {
+        overpressured = true;
+      }
+    }
+
+    // Smooth needle spring interpolation
+    this.displayValue += (this.value - this.displayValue) * Math.min(1, dt * 8.5);
+    this.criticalPulse += dt * (this.getZone() === "CRITICAL" ? 8.5 : 4.2);
+
+    return overpressured;
+  }
+}
+
+/* -------------------------------------------------------------------------
    9. ParticleSystem — Lightweight Effects
    ------------------------------------------------------------------------- */
 class ParticleSystem {
@@ -3201,8 +3316,8 @@ const WorldRenderer = {
 };
 
 const HUDRenderer = {
-  /** Draws reserved HUD areas for Pin Lock Progress, Integrity, Level, and Pressure Pulse Timing. */
-  draw(ctx, level, player, pulseSystem, elapsedTime, showActiveDetails, activeMachine) {
+  /** Draws reserved HUD areas for Pin Lock Progress, Integrity, Level, Central Pressure Gauge, and Pulse Timing. */
+  draw(ctx, level, player, pulseSystem, elapsedTime, showActiveDetails, activeMachine, pressureSystem, worldTime) {
     // 1. Top-left HUD area: PIN LOCK PROGRESS
     this._drawPanel(ctx, 24, 12, 330, 54);
     ctx.textAlign = "left";
@@ -3488,6 +3603,206 @@ const HUDRenderer = {
         ctx.fillText(status, cx + 25, cy + 21.5);
       }
     }
+
+    // 5. Central Geothermal Pressure Gauge (SAFE / WARNING / CRITICAL)
+    if (pressureSystem) {
+      this.drawCentralPressureGauge(ctx, pressureSystem, worldTime || 0, showActiveDetails);
+    }
+  },
+
+  /** Draws the central brass boiler pressure dial with live zone colors and action delta feedback. */
+  drawCentralPressureGauge(ctx, pressure, time, showActiveDetails) {
+    const zone = pressure.getZone();
+    const zoneColor = pressure.getZoneColor();
+    const isWarning = zone === "WARNING";
+    const isCritical = zone === "CRITICAL";
+    const cx = 576;
+    const cy = 129;
+    const radius = 41;
+    const shakeX = isCritical ? Math.sin(time * 42) * 1.8 : 0;
+    const shakeY = isCritical ? Math.cos(time * 38) * 1.0 : 0;
+
+    // Subtle canvas-edge atmospheric warning glow when pressure reaches WARNING / CRITICAL
+    if (showActiveDetails && (isWarning || isCritical)) {
+      const pulse = 0.5 + 0.5 * Math.sin(pressure.criticalPulse);
+      const edgeAlpha = isCritical ? 0.14 + pulse * 0.18 : 0.06 + pulse * 0.07;
+      ctx.save();
+      ctx.strokeStyle = isCritical
+        ? `rgba(255, 94, 58, ${edgeAlpha.toFixed(3)})`
+        : `rgba(255, 188, 66, ${edgeAlpha.toFixed(3)})`;
+      ctx.lineWidth = isCritical ? 14 : 8;
+      ctx.strokeRect(
+        CONFIG.WALL_LEFT + 4,
+        CONFIG.CEILING_Y + 4,
+        CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT - 8,
+        CONFIG.FLOOR_Y - CONFIG.CEILING_Y - 8
+      );
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(shakeX, shakeY);
+
+    // Compact brass-trimmed backing housing mounted under top HUD
+    const boxW = 204;
+    const boxH = 74;
+    const boxX = cx - boxW / 2;
+    const boxY = 74;
+    ctx.fillStyle = "rgba(10, 17, 24, 0.88)";
+    ctx.strokeStyle = isCritical
+      ? CONFIG.COLORS.hazard
+      : isWarning
+        ? CONFIG.COLORS.hazardWarn
+        : "rgba(217, 154, 78, 0.52)";
+    ctx.lineWidth = isCritical ? 2.4 : isWarning ? 2 : 1.5;
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, [0, 0, 12, 12]);
+    ctx.fill();
+    ctx.stroke();
+
+    // Critical outer halo bloom
+    if (isCritical || pressure.flashTimer > 0.1) {
+      const glowAlpha = isCritical
+        ? 0.25 + 0.2 * Math.sin(pressure.criticalPulse)
+        : pressure.flashTimer * 0.3;
+      const halo = ctx.createRadialGradient(cx, cy - 10, 18, cx, cy - 10, 68);
+      halo.addColorStop(0, zoneColor);
+      halo.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.save();
+      ctx.globalAlpha = glowAlpha;
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 10, 68, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Semicircular pressure scale arc (180° left -> 0° right)
+    const startAngle = Math.PI;
+    const endAngle = Math.PI * 2;
+    const safeEnd = startAngle + Math.PI * (CONFIG.PRESSURE.WARNING_AT / 100);
+    const warnEnd = startAngle + Math.PI * (CONFIG.PRESSURE.CRITICAL_AT / 100);
+
+    // Dark track base
+    ctx.lineWidth = 10;
+    ctx.lineCap = "butt";
+    ctx.strokeStyle = "#192631";
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, startAngle, endAngle);
+    ctx.stroke();
+
+    // SAFE zone (0–55)
+    ctx.strokeStyle = zone === "SAFE" ? "#3ef0a8" : "rgba(62, 240, 168, 0.45)";
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, startAngle, safeEnd - 0.025);
+    ctx.stroke();
+
+    // WARNING zone (55–80)
+    ctx.strokeStyle = zone === "WARNING" ? "#ffbc42" : "rgba(255, 188, 66, 0.45)";
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, safeEnd + 0.025, warnEnd - 0.025);
+    ctx.stroke();
+
+    // CRITICAL zone (80–100)
+    ctx.strokeStyle = zone === "CRITICAL" ? "#ff5e3a" : "rgba(255, 94, 58, 0.45)";
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, warnEnd + 0.025, endAngle);
+    ctx.stroke();
+
+    // Crisp dial tick marks
+    ctx.strokeStyle = "rgba(232, 244, 248, 0.55)";
+    ctx.lineWidth = 1.3;
+    for (let i = 0; i <= 10; i += 1) {
+      const a = startAngle + (Math.PI * i) / 10;
+      const innerR = i % 5 === 0 ? radius - 10 : radius - 7;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR);
+      ctx.lineTo(cx + Math.cos(a) * (radius + 5), cy + Math.sin(a) * (radius + 5));
+      ctx.stroke();
+    }
+
+    // Smooth needle pointer
+    const ratio = clamp(pressure.displayValue / CONFIG.PRESSURE.MAX, 0, 1);
+    const needleAngle = startAngle + ratio * Math.PI;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(needleAngle) * (radius - 3), cy + Math.sin(needleAngle) * (radius - 3));
+    ctx.stroke();
+
+    // Brass pivot cap
+    ctx.fillStyle = CONFIG.COLORS.brassLight;
+    ctx.strokeStyle = "#0b141c";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Numeric PSI readout flanking inside housing
+    ctx.textAlign = "left";
+    ctx.fillStyle = CONFIG.COLORS.textMuted;
+    ctx.font = "700 8.5px Segoe UI, sans-serif";
+    ctx.fillText("PRESSURE", boxX + 12, boxY + 18);
+
+    ctx.fillStyle = zoneColor;
+    ctx.font = "900 18px Consolas, monospace";
+    ctx.fillText(`${Math.round(pressure.value)}`, boxX + 12, boxY + 38);
+    ctx.fillStyle = CONFIG.COLORS.textMuted;
+    ctx.font = "700 9px Segoe UI, sans-serif";
+    ctx.fillText("PSI", boxX + 12, boxY + 50);
+
+    // Right-side status zone pill
+    ctx.textAlign = "right";
+    ctx.fillStyle = zoneColor;
+    ctx.font = "900 10.5px Segoe UI, sans-serif";
+    ctx.fillText(zone, boxX + boxW - 12, boxY + 20);
+
+    ctx.fillStyle = isCritical
+      ? "#ffd0c4"
+      : isWarning
+        ? "#ffe6b0"
+        : "#9eb3c2";
+    ctx.font = "700 8.5px Segoe UI, sans-serif";
+    ctx.fillText(
+      isCritical ? "ACTIVATE" : isWarning ? "RISING" : "STABLE",
+      boxX + boxW - 12,
+      boxY + 32
+    );
+    if (isCritical || isWarning) {
+      ctx.fillText(isCritical ? "SOLENOID!" : "PULSE SOON", boxX + boxW - 12, boxY + 42);
+    }
+
+    // Small cause-and-effect delta pill underneath dial (shows exactly how player actions moved pressure)
+    if (showActiveDetails && pressure.feedbackTimer > 0 && pressure.lastDelta !== 0) {
+      const isRelief = pressure.lastDelta < 0;
+      const sign = isRelief ? "" : "+";
+      const pillText = `${pressure.lastReason}  ${sign}${pressure.lastDelta} PSI`;
+      const pillColor = isRelief ? CONFIG.COLORS.emerald : CONFIG.COLORS.hazard;
+      const alpha = clamp(pressure.feedbackTimer / 0.45, 0, 1);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = "800 10px Segoe UI, sans-serif";
+      const pillW = Math.max(128, ctx.measureText(pillText).width + 18);
+      const pillY = boxY + boxH + 5;
+      ctx.fillStyle = isRelief ? "rgba(14, 48, 36, 0.92)" : "rgba(52, 22, 16, 0.92)";
+      ctx.strokeStyle = pillColor;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(cx - pillW / 2, pillY, pillW, 18, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = pillColor;
+      ctx.textAlign = "center";
+      ctx.fillText(pillText, cx, pillY + 12.5);
+      ctx.restore();
+    }
+
+    ctx.restore();
   },
 
   _drawPanel(ctx, x, y, w, h) {
@@ -3539,6 +3854,7 @@ class GeyserSolenoidGame {
     this.state = new StateManager(GAME_STATES.START, (next) => this.syncOverlays(next));
     this.player = new Player();
     this.pulseSystem = new PressurePulseSystem();
+    this.pressure = new GeothermalPressureSystem();
     this.particles = new ParticleSystem();
 
     this.levelIndex = 0;
@@ -3663,6 +3979,10 @@ class GeyserSolenoidGame {
     this.player.reset(levelDef.spawn.x, levelDef.spawn.y);
     ensureUnstuck(this.player, this.level.platforms);
     this.pulseSystem.reset(levelDef.timing);
+    this.pressure.reset(
+      levelDef.id === 2 ? CONFIG.PRESSURE.START_L2 : CONFIG.PRESSURE.START_L1,
+      levelDef.id === 2 ? CONFIG.PRESSURE.AMBIENT_RATE_L2 : CONFIG.PRESSURE.AMBIENT_RATE_L1
+    );
     this.transitionTimer = 0;
     this.input.clearHeldInputs();
     if (clearEffects) {
@@ -3687,6 +4007,7 @@ class GeyserSolenoidGame {
       if (isSweet) {
         this.perfectLocks += 1;
       }
+      this.pressure.adjust(CONFIG.PRESSURE.LOCK_BONUS_RELIEF, `${pin.id} SEALED`);
       this.pulseSystem.lastResultLabel = isSweet ? "PERFECT LOCK!" : "PIN LOCKED!";
       this.pulseSystem.lastResultColor = CONFIG.COLORS.emerald;
       this.pulseSystem.addWave(pin.x, pin.y, 108, CONFIG.COLORS.emerald);
@@ -3760,13 +4081,14 @@ class GeyserSolenoidGame {
           this.level.tutorial.hadMiss = true;
         }
         const dir = this.level.getMachineMissDirection(targetMachine);
+        const overpressured = this.pressure.adjust(CONFIG.PRESSURE.MISS_SPIKE, "MISS SPIKE");
         this.pulseSystem.lastResultLabel = `TOO ${dir}!`;
         this.pulseSystem.lastResultColor = CONFIG.COLORS.hazard;
         this.pulseSystem.addWave(targetMachine.x, targetMachine.coilY, 92, CONFIG.COLORS.hazard);
         this.pulseSystem.addText(
           targetMachine.x,
           targetMachine.y - 76,
-          `TOO ${dir}`,
+          `TOO ${dir} (+${CONFIG.PRESSURE.MISS_SPIKE} PSI)`,
           CONFIG.COLORS.hazard
         );
         this.particles.spawnBurst(
@@ -3776,6 +4098,9 @@ class GeyserSolenoidGame {
           CONFIG.COLORS.hazard,
           120
         );
+        if (overpressured) {
+          this.handleOverpressure();
+        }
         return;
       }
 
@@ -3783,6 +4108,10 @@ class GeyserSolenoidGame {
       const pulseColor = isSweet ? CONFIG.COLORS.emerald : CONFIG.COLORS.brassLight;
       this.pulseSystem.streak += 1;
       targetMachine.activationFlash = 1;
+      this.pressure.adjust(
+        isSweet ? CONFIG.PRESSURE.PERFECT_RELIEF : CONFIG.PRESSURE.GOOD_RELIEF,
+        `${targetMachine.id} ${isSweet ? "PERFECT" : "GOOD"}`
+      );
 
       const beatState = this.level.advanceMachineBeat(targetMachine, timingQuality);
       const streakSuffix = this.pulseSystem.streak >= 2 ? ` x${this.pulseSystem.streak}` : "";
@@ -3890,10 +4219,28 @@ class GeyserSolenoidGame {
     }
   }
 
+  handleOverpressure() {
+    this.pressure.triggerOverpressureRelease();
+    this.player.invulnTimer = 0; // Emergency steam blast affects integrity directly
+    this.player.applyDamage(CONFIG.PRESSURE.OVERPRESSURE_DAMAGE, CONFIG.WIDTH / 2);
+    this.pulseSystem.addWave(576, 118, 175, CONFIG.COLORS.hazard);
+    this.pulseSystem.addText(
+      this.player.centerX,
+      this.player.y - 18,
+      `OVERPRESSURE! -${CONFIG.PRESSURE.OVERPRESSURE_DAMAGE}`,
+      CONFIG.COLORS.hazard
+    );
+    this.particles.spawnBurst(576, 129, 24, CONFIG.COLORS.hazard, 240);
+    if (this.player.integrity <= 0) {
+      this.triggerGameOver();
+    }
+  }
+
   triggerGameOver() {
     this.ui.gameOverStats.textContent =
       `Level ${this.level.def.id} (${this.level.def.name}) • ` +
       `Pins locked: ${this.level.lockedPinsCount}/${this.level.totalPins} • ` +
+      `Pressure: ${Math.round(this.pressure.value)} PSI • ` +
       `Time: ${formatTime(this.runTime)}`;
     this.input.clearHeldInputs();
     this.state.setState(GAME_STATES.GAME_OVER);
@@ -3922,11 +4269,19 @@ class GeyserSolenoidGame {
 
     // Smooth pause-free transition from Level 1 to Level 2
     if (this.transitionTimer > 0) {
+      this.pressure.update(dt, false);
       this.transitionTimer -= dt;
       if (this.transitionTimer <= 0) {
         this.loadLevel(this.levelIndex + 1, true);
       }
       return;
+    }
+
+    if (this.pressure.update(dt, true)) {
+      this.handleOverpressure();
+      if (!this.state.is(GAME_STATES.PLAYING)) {
+        return;
+      }
     }
 
     this.player.update(dt, this.input, this.level.platforms, this.particles);
@@ -3954,6 +4309,12 @@ class GeyserSolenoidGame {
         this.player.geyserCooldown = 0.28;
         this.player.landSquash = -0.22;
         geyser.activeFlash = 1;
+        if (this.pressure.adjust(CONFIG.PRESSURE.GEYSER_SURGE, "GEYSER SURGE")) {
+          this.handleOverpressure();
+          if (!this.state.is(GAME_STATES.PLAYING)) {
+            return;
+          }
+        }
         this.particles.spawnBurst(
           geyser.x + geyser.w / 2,
           geyser.y,
@@ -3982,6 +4343,7 @@ class GeyserSolenoidGame {
           hazard.x + hazard.w / 2
         );
         if (tookDamage) {
+          this.pressure.adjust(CONFIG.PRESSURE.HAZARD_SPIKE, "STEAM HIT");
           this.particles.spawnBurst(
             this.player.centerX,
             this.player.centerY,
@@ -4040,7 +4402,9 @@ class GeyserSolenoidGame {
       this.pulseSystem,
       this.runTime,
       activePlay,
-      targetMachine
+      targetMachine,
+      this.pressure,
+      this.worldTime
     );
 
     if (this.transitionTimer > 0 && this.levelIndex < LEVEL_DATA.length - 1) {
