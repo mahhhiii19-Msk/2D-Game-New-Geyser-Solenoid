@@ -53,9 +53,11 @@ const CONFIG = Object.freeze({
   },
 
   PULSE: {
-    COOLDOWN: 0.34,
-    SWEET_PROGRESS: 100, // Locks linked pin(s) in one timed hit
-    OUTER_PROGRESS: 50,  // Two outer-band hits lock linked pin(s)
+    COOLDOWN: 0.30,
+    MISS_COOLDOWN: 0.24,
+    GRACE_TOLERANCE: 0.025, // Forgiving edge cushion on timing windows
+    SWEET_PROGRESS: 100,    // Full beat / lock in green sweet spot
+    OUTER_PROGRESS: 50,     // Half beat / partial charge in amber zone
     MACHINE_RANGE_PLAYER: 122,
     MACHINE_RANGE_MOUSE_ORIGIN: 290,
     MACHINE_MOUSE_HIT_RADIUS: 68,
@@ -237,7 +239,15 @@ const LEVEL_DATA = Object.freeze([
         y: CONFIG.FLOOR_Y,
         pinIds: ["PIN-A1"],
         isTutorial: true,
-        timing: { needleSpeed: 0.62, sweetWidth: 0.22, outerWidth: 0.44, phase: 0.15 },
+        timing: {
+          needleSpeed: 0.56,
+          sweetWidth: 0.26,
+          outerWidth: 0.50,
+          phase: 0.12,
+          beats: [
+            { center: 0.5, sweetWidth: 0.26, outerWidth: 0.50, speed: 0.56 },
+          ],
+        },
       },
       {
         id: "SOL-A1",
@@ -247,7 +257,15 @@ const LEVEL_DATA = Object.freeze([
         x: 512,
         y: 400,
         pinIds: ["PIN-A2"],
-        timing: { needleSpeed: 0.72, sweetWidth: 0.18, outerWidth: 0.38, phase: 0.45 },
+        timing: {
+          needleSpeed: 0.68,
+          sweetWidth: 0.20,
+          outerWidth: 0.42,
+          phase: 0.42,
+          beats: [
+            { center: 0.5, sweetWidth: 0.20, outerWidth: 0.42, speed: 0.68 },
+          ],
+        },
       },
       {
         id: "SOL-A2",
@@ -257,7 +275,16 @@ const LEVEL_DATA = Object.freeze([
         x: 948,
         y: 330,
         pinIds: ["PIN-A3"],
-        timing: { needleSpeed: 0.78, sweetWidth: 0.17, outerWidth: 0.36, phase: 0.72 },
+        timing: {
+          needleSpeed: 0.72,
+          sweetWidth: 0.18,
+          outerWidth: 0.38,
+          phase: 0.72,
+          beats: [
+            { center: 0.5, sweetWidth: 0.18, outerWidth: 0.38, speed: 0.72 },
+            { center: 0.36, sweetWidth: 0.16, outerWidth: 0.36, speed: 0.84 },
+          ],
+        },
       },
     ],
     pins: [
@@ -346,7 +373,16 @@ const LEVEL_DATA = Object.freeze([
         x: 120,
         y: 285,
         pinIds: ["PIN-B1"],
-        timing: { needleSpeed: 0.88, sweetWidth: 0.16, outerWidth: 0.34, phase: 0.1 },
+        timing: {
+          needleSpeed: 0.78,
+          sweetWidth: 0.17,
+          outerWidth: 0.36,
+          phase: 0.1,
+          beats: [
+            { center: 0.5, sweetWidth: 0.17, outerWidth: 0.36, speed: 0.78 },
+            { center: 0.62, sweetWidth: 0.16, outerWidth: 0.34, speed: 0.86 },
+          ],
+        },
       },
       {
         id: "SOL-B2",
@@ -356,7 +392,16 @@ const LEVEL_DATA = Object.freeze([
         x: 618,
         y: 220,
         pinIds: ["PIN-B2"],
-        timing: { needleSpeed: 0.96, sweetWidth: 0.14, outerWidth: 0.31, phase: 0.5 },
+        timing: {
+          needleSpeed: 0.88,
+          sweetWidth: 0.15,
+          outerWidth: 0.33,
+          phase: 0.5,
+          beats: [
+            { center: 0.38, sweetWidth: 0.15, outerWidth: 0.33, speed: 0.88 },
+            { center: 0.64, sweetWidth: 0.15, outerWidth: 0.32, speed: 0.96 },
+          ],
+        },
       },
       {
         id: "SOL-B3",
@@ -366,7 +411,17 @@ const LEVEL_DATA = Object.freeze([
         x: 998,
         y: 320,
         pinIds: ["PIN-B3"],
-        timing: { needleSpeed: 1.0, sweetWidth: 0.14, outerWidth: 0.3, phase: 0.75 },
+        timing: {
+          needleSpeed: 0.90,
+          sweetWidth: 0.15,
+          outerWidth: 0.33,
+          phase: 0.75,
+          beats: [
+            { center: 0.5, sweetWidth: 0.15, outerWidth: 0.33, speed: 0.90 },
+            { center: 0.32, sweetWidth: 0.14, outerWidth: 0.31, speed: 0.98 },
+            { center: 0.68, sweetWidth: 0.14, outerWidth: 0.30, speed: 1.04 },
+          ],
+        },
       },
       {
         id: "SOL-B4",
@@ -376,7 +431,17 @@ const LEVEL_DATA = Object.freeze([
         x: 525,
         y: CONFIG.FLOOR_Y,
         pinIds: ["PIN-B4"],
-        timing: { needleSpeed: 1.04, sweetWidth: 0.14, outerWidth: 0.3, phase: 0.3 },
+        timing: {
+          needleSpeed: 0.96,
+          sweetWidth: 0.14,
+          outerWidth: 0.31,
+          phase: 0.3,
+          beats: [
+            { center: 0.5, sweetWidth: 0.14, outerWidth: 0.31, speed: 0.96 },
+            { center: 0.70, sweetWidth: 0.14, outerWidth: 0.30, speed: 1.05 },
+            { center: 0.30, sweetWidth: 0.14, outerWidth: 0.30, speed: 1.12 },
+          ],
+        },
       },
     ],
     pins: [
@@ -1251,9 +1316,32 @@ class LevelRuntime {
     const pinById = new Map(this.pins.map((pin) => [pin.id, pin]));
     this.enforceSequence = Boolean(levelDef.enforceSequence);
     this.machines = (levelDef.machines || []).map((m, idx) => {
-      const timing = m.timing || levelDef.timing;
+      const rawTiming = m.timing || levelDef.timing;
       const step = m.step !== undefined ? m.step : idx + 1;
       const color = m.color || CONFIG.COLORS.cyan;
+      const beats = Array.isArray(rawTiming.beats) && rawTiming.beats.length > 0
+        ? rawTiming.beats.map((b) => ({
+            center: b.center !== undefined ? b.center : 0.5,
+            sweetWidth: b.sweetWidth !== undefined ? b.sweetWidth : rawTiming.sweetWidth,
+            outerWidth: b.outerWidth !== undefined ? b.outerWidth : rawTiming.outerWidth,
+            speed: b.speed !== undefined ? b.speed : rawTiming.needleSpeed,
+          }))
+        : [
+            {
+              center: 0.5,
+              sweetWidth: rawTiming.sweetWidth,
+              outerWidth: rawTiming.outerWidth,
+              speed: rawTiming.needleSpeed,
+            },
+          ];
+      const timing = {
+        ...rawTiming,
+        beats,
+        needleSpeed: beats[0].speed,
+        sweetWidth: beats[0].sweetWidth,
+        outerWidth: beats[0].outerWidth,
+        center: beats[0].center,
+      };
       for (const pinId of m.pinIds) {
         const pin = pinById.get(pinId);
         if (pin) {
@@ -1270,6 +1358,12 @@ class LevelRuntime {
         h: 62,
         coilY: m.y - 48, // Center of top coil / rhythm dome
         timing,
+        beats,
+        beatIndex: 0,
+        totalBeats: beats.length,
+        beatScore: 0,       // Continuous progress across all beats (0..totalBeats)
+        beatFlash: 0,       // Glow pulse when needle enters green window
+        wasInSweet: false,
         needlePos: timing.phase !== undefined ? clamp(timing.phase, 0, 1) : 0.15,
         needleDir: 1,
         activationFlash: 0,
@@ -1353,15 +1447,65 @@ class LevelRuntime {
     return "NEXT";
   }
 
+  /** Returns the currently active beat configuration for a solenoid machine. */
+  getActiveBeat(machine) {
+    if (!machine || !machine.beats || machine.beats.length === 0) {
+      return {
+        center: 0.5,
+        sweetWidth: 0.18,
+        outerWidth: 0.38,
+        speed: 0.72,
+      };
+    }
+    const idx = clamp(machine.beatIndex || 0, 0, machine.beats.length - 1);
+    return machine.beats[idx];
+  }
+
+  /** Evaluates timing quality with a small forgiving edge cushion (GRACE_TOLERANCE). */
   getMachineTimingQuality(machine) {
-    const distFromCenter = Math.abs(machine.needlePos - 0.5);
-    if (distFromCenter <= machine.timing.sweetWidth / 2) {
+    const beat = this.getActiveBeat(machine);
+    const grace = CONFIG.PULSE.GRACE_TOLERANCE;
+    const distFromCenter = Math.abs(machine.needlePos - beat.center);
+    if (distFromCenter <= beat.sweetWidth / 2 + grace) {
       return "sweet";
     }
-    if (distFromCenter <= machine.timing.outerWidth / 2) {
+    if (distFromCenter <= beat.outerWidth / 2 + grace) {
       return "outer";
     }
     return "miss";
+  }
+
+  /** Tells the player whether a missed press was EARLY or LATE relative to the beat window. */
+  getMachineMissDirection(machine) {
+    const beat = this.getActiveBeat(machine);
+    const delta = machine.needlePos - beat.center;
+    if (machine.needleDir > 0) {
+      return delta < 0 ? "EARLY" : "LATE";
+    }
+    return delta > 0 ? "EARLY" : "LATE";
+  }
+
+  /**
+   * Advances a machine's multi-beat sequence and returns the resulting progress state.
+   * Sweet spot advances a full beat (1.0); outer band advances half a beat (0.5).
+   */
+  advanceMachineBeat(machine, quality) {
+    const delta = quality === "sweet" ? 1.0 : 0.5;
+    machine.beatScore = Math.min(machine.totalBeats, machine.beatScore + delta);
+    const prevBeat = machine.beatIndex;
+    machine.beatIndex = Math.min(machine.totalBeats - 1, Math.floor(machine.beatScore + 0.0001));
+
+    // Sync active timing mirror for HUD/compatibility
+    const activeBeat = this.getActiveBeat(machine);
+    machine.timing.center = activeBeat.center;
+    machine.timing.sweetWidth = activeBeat.sweetWidth;
+    machine.timing.outerWidth = activeBeat.outerWidth;
+    machine.timing.needleSpeed = activeBeat.speed;
+
+    const percent = Math.min(100, Math.round((machine.beatScore / machine.totalBeats) * 100));
+    const finished = machine.beatScore >= machine.totalBeats - 0.0001;
+    const beatAdvanced = !finished && machine.beatIndex > prevBeat;
+    return { percent, finished, beatAdvanced, beatNumber: machine.beatIndex + 1 };
   }
 
   /** Spawns a visible energy pulse packet traveling along the cable to a pin. */
@@ -1443,8 +1587,12 @@ class LevelRuntime {
       if (m.missFlash > 0) {
         m.missFlash = Math.max(0, m.missFlash - dt * 2.4);
       }
+      if (m.beatFlash > 0) {
+        m.beatFlash = Math.max(0, m.beatFlash - dt * 2.8);
+      }
       if (!m.complete) {
-        m.needlePos += m.needleDir * m.timing.needleSpeed * dt;
+        const beat = this.getActiveBeat(m);
+        m.needlePos += m.needleDir * beat.speed * dt;
         if (m.needlePos >= 1) {
           m.needlePos = 1;
           m.needleDir = -1;
@@ -1452,9 +1600,17 @@ class LevelRuntime {
           m.needlePos = 0;
           m.needleDir = 1;
         }
+        // Trigger a subtle visual beat pulse right as needle enters the sweet spot
+        const inSweetNow =
+          Math.abs(m.needlePos - beat.center) <= beat.sweetWidth / 2;
+        if (inSweetNow && !m.wasInSweet) {
+          m.beatFlash = 1;
+        }
+        m.wasInSweet = inSweetNow;
       } else {
         // Lock completed coil gently in center
         m.needlePos += (0.5 - m.needlePos) * Math.min(1, dt * 8);
+        m.wasInSweet = false;
       }
     }
 
@@ -1505,6 +1661,7 @@ class PressurePulseSystem {
     this.lastResultLabel = "READY";
     this.lastResultColor = CONFIG.COLORS.cyan;
     this.feedbackTimer = 0;
+    this.streak = 0;
     this.waves.length = 0;
     this.floatingTexts.length = 0;
   }
@@ -2678,21 +2835,57 @@ const WorldRenderer = {
           ctx.textAlign = "center";
           ctx.fillText(`DO ${nextMachine.id} FIRST (#${nextMachine.step})`, 0, gy + 1.5);
         } else {
+          // Mini beat progress pips when a machine uses a multi-beat sequence
+          if (m.totalBeats > 1) {
+            const pipGap = 11;
+            const pipStartX = -((m.totalBeats - 1) * pipGap) / 2;
+            const pipY = gy - 32;
+            for (let b = 0; b < m.totalBeats; b += 1) {
+              const filled = m.beatScore >= b + 0.99;
+              const half = !filled && m.beatScore >= b + 0.49;
+              const px = pipStartX + b * pipGap;
+              ctx.fillStyle = filled ? CONFIG.COLORS.emerald : half ? CONFIG.COLORS.brassLight : "#16242f";
+              ctx.strokeStyle = filled ? "#c9ffe8" : m.color;
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.arc(px, pipY, 3.6, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+          }
+
+          // Active beat window coordinates (supports shifting sweet spots!)
+          const beat = level.getActiveBeat(m);
+          const outerW = Math.min(gw - 2, gw * beat.outerWidth);
+          const sweetW = Math.min(gw - 2, gw * beat.sweetWidth);
+          const outerX = clamp(gx + beat.center * gw - outerW / 2, gx + 1, gx + gw - outerW - 1);
+          const sweetX = clamp(gx + beat.center * gw - sweetW / 2, gx + 1, gx + gw - sweetW - 1);
+
+          // Beat-entry pulse glow around the mini bar when needle hits green
+          if (m.beatFlash > 0.08 && !isStandby) {
+            ctx.save();
+            ctx.globalAlpha = m.beatFlash * 0.55;
+            ctx.strokeStyle = CONFIG.COLORS.emerald;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.roundRect(gx - 2, gy - 2, gw + 4, gh + 4, 5);
+            ctx.stroke();
+            ctx.restore();
+          }
+
           ctx.fillStyle = "rgba(10, 18, 25, 0.9)";
-          ctx.strokeStyle = m.color;
-          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = isSweet ? CONFIG.COLORS.emerald : m.color;
+          ctx.lineWidth = isSweet ? 1.8 : 1.2;
           ctx.beginPath();
           ctx.roundRect(gx, gy, gw, gh, 4);
           ctx.fill();
           ctx.stroke();
 
           // Outer amber & sweet green timing bands
-          const outerW = gw * m.timing.outerWidth;
-          const sweetW = gw * m.timing.sweetWidth;
-          ctx.fillStyle = "rgba(217, 154, 78, 0.55)";
-          ctx.fillRect((gw - outerW) / 2 + gx, gy + 1.5, outerW, gh - 3);
-          ctx.fillStyle = "rgba(62, 240, 168, 0.92)";
-          ctx.fillRect((gw - sweetW) / 2 + gx, gy + 1.5, sweetW, gh - 3);
+          ctx.fillStyle = isOuter ? "rgba(244, 196, 125, 0.72)" : "rgba(217, 154, 78, 0.52)";
+          ctx.fillRect(outerX, gy + 1.5, outerW, gh - 3);
+          ctx.fillStyle = isSweet ? "#48ffc0" : "rgba(62, 240, 168, 0.9)";
+          ctx.fillRect(sweetX, gy + 1.5, sweetW, gh - 3);
 
           // Synced oscillating needle
           const nx = gx + m.needlePos * gw;
@@ -2700,8 +2893,8 @@ const WorldRenderer = {
           ctx.fillRect(nx - 1.5, gy - 2, 3, gh + 4);
 
           // Clear activation prompt pill
-          const promptText = isSweet ? "HIT! [E / CLICK]" : "PULSE [E / CLICK]";
-          ctx.fillStyle = isSweet ? "rgba(18, 56, 42, 0.94)" : "rgba(13, 25, 34, 0.92)";
+          const promptText = isSweet ? "NOW! [E / CLICK]" : "WAIT → GREEN";
+          ctx.fillStyle = isSweet ? "rgba(18, 56, 42, 0.96)" : "rgba(13, 25, 34, 0.92)";
           ctx.strokeStyle = isSweet ? CONFIG.COLORS.emerald : m.color;
           ctx.lineWidth = 1.4;
           ctx.beginPath();
@@ -3100,17 +3293,46 @@ const HUDRenderer = {
     const panelY = CONFIG.HEIGHT - panelH - 18;
     this._drawPanel(ctx, panelX, panelY, panelW, panelH);
 
-    // Synchronize the HUD gauge directly with the active solenoid machine's rhythm
-    const hudTiming = activeMachine ? activeMachine.timing : pulseSystem.timing;
+    // Synchronize the HUD gauge directly with the active solenoid machine's active beat
+    const activeBeat = activeMachine ? level.getActiveBeat(activeMachine) : null;
+    const hudCenter = activeBeat ? activeBeat.center : 0.5;
+    const hudOuterWidth = activeBeat ? activeBeat.outerWidth : pulseSystem.timing.outerWidth;
+    const hudSweetWidth = activeBeat ? activeBeat.sweetWidth : pulseSystem.timing.sweetWidth;
     const hudNeedle = activeMachine ? activeMachine.needlePos : pulseSystem.needlePos;
+    const hudQuality = activeMachine ? level.getMachineTimingQuality(activeMachine) : null;
+    const beatTag =
+      activeMachine && activeMachine.totalBeats > 1
+        ? `  •  BEAT ${activeMachine.beatIndex + 1}/${activeMachine.totalBeats}`
+        : "";
+    const streakTag = pulseSystem.streak >= 2 ? `  •  x${pulseSystem.streak} STREAK` : "";
     const headerLabel = activeMachine
-      ? `PRESSURE PULSE TIMING  •  ${activeMachine.id} → ${activeMachine.pinIds.join(" + ")}`
-      : "PRESSURE PULSE TIMING";
+      ? `PRESSURE PULSE TIMING  •  ${activeMachine.id} → ${activeMachine.pinIds.join(" + ")}${beatTag}`
+      : `PRESSURE PULSE TIMING${streakTag}`;
 
     ctx.textAlign = "left";
-    ctx.fillStyle = activeMachine ? CONFIG.COLORS.cyan : CONFIG.COLORS.brassLight;
+    ctx.fillStyle = activeMachine ? activeMachine.color : CONFIG.COLORS.brassLight;
     ctx.font = "700 12px Segoe UI, sans-serif";
     ctx.fillText(headerLabel, panelX + 20, panelY + 24);
+
+    // Beat progress pips inside HUD panel when active machine has multiple beats
+    if (activeMachine && activeMachine.totalBeats > 1) {
+      const pipBaseX = panelX + panelW - 210;
+      for (let b = 0; b < activeMachine.totalBeats; b += 1) {
+        const filled = activeMachine.beatScore >= b + 0.99;
+        const half = !filled && activeMachine.beatScore >= b + 0.49;
+        ctx.fillStyle = filled
+          ? CONFIG.COLORS.emerald
+          : half
+            ? CONFIG.COLORS.brassLight
+            : "#192631";
+        ctx.strokeStyle = filled ? "#c8ffe8" : activeMachine.color;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(pipBaseX + b * 15, panelY + 20, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
 
     ctx.textAlign = "right";
     ctx.fillStyle = pulseSystem.lastResultColor;
@@ -3124,36 +3346,52 @@ const HUDRenderer = {
     const trackH = 22;
 
     ctx.fillStyle = "#16212a";
-    ctx.strokeStyle = "rgba(158, 179, 194, 0.35)";
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle =
+      hudQuality === "sweet"
+        ? CONFIG.COLORS.emerald
+        : hudQuality === "outer"
+          ? CONFIG.COLORS.brassLight
+          : "rgba(158, 179, 194, 0.35)";
+    ctx.lineWidth = hudQuality === "sweet" ? 2.2 : 1.5;
     ctx.beginPath();
     ctx.roundRect(trackX, trackY, trackW, trackH, 6);
     ctx.fill();
     ctx.stroke();
 
-    // Outer valid band (50% lock)
-    const outerW = trackW * hudTiming.outerWidth;
-    ctx.fillStyle = "rgba(217, 154, 78, 0.38)";
-    ctx.fillRect(trackX + (trackW - outerW) / 2, trackY + 2, outerW, trackH - 4);
+    // Shiftable outer valid band (GOOD) & sweet spot zone (PERFECT)
+    const outerW = Math.min(trackW - 4, trackW * hudOuterWidth);
+    const sweetW = Math.min(trackW - 4, trackW * hudSweetWidth);
+    const outerX = clamp(
+      trackX + hudCenter * trackW - outerW / 2,
+      trackX + 2,
+      trackX + trackW - outerW - 2
+    );
+    const sweetX = clamp(
+      trackX + hudCenter * trackW - sweetW / 2,
+      trackX + 2,
+      trackX + trackW - sweetW - 2
+    );
 
-    // Sweet spot zone (100% lock)
-    const sweetW = trackW * hudTiming.sweetWidth;
-    ctx.fillStyle = "rgba(62, 240, 168, 0.65)";
-    ctx.fillRect(trackX + (trackW - sweetW) / 2, trackY + 2, sweetW, trackH - 4);
+    ctx.fillStyle = hudQuality === "outer" ? "rgba(244, 196, 125, 0.56)" : "rgba(217, 154, 78, 0.38)";
+    ctx.fillRect(outerX, trackY + 2, outerW, trackH - 4);
 
-    // Center tick line
+    ctx.fillStyle = hudQuality === "sweet" ? "rgba(72, 255, 192, 0.88)" : "rgba(62, 240, 168, 0.65)";
+    ctx.fillRect(sweetX, trackY + 2, sweetW, trackH - 4);
+
+    // Center tick line aligned with the active beat window
+    const centerTickX = clamp(trackX + hudCenter * trackW, trackX + 8, trackX + trackW - 8);
     ctx.strokeStyle = "#e8fff5";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(trackX + trackW / 2, trackY - 3);
-    ctx.lineTo(trackX + trackW / 2, trackY + trackH + 3);
+    ctx.moveTo(centerTickX, trackY - 3);
+    ctx.lineTo(centerTickX, trackY + trackH + 3);
     ctx.stroke();
 
     // Moving needle indicator
     const needleX = trackX + hudNeedle * trackW;
     ctx.fillStyle = "#ffffff";
-    ctx.shadowColor = CONFIG.COLORS.cyan;
-    ctx.shadowBlur = 10;
+    ctx.shadowColor = hudQuality === "sweet" ? CONFIG.COLORS.emerald : CONFIG.COLORS.cyan;
+    ctx.shadowBlur = hudQuality === "sweet" ? 14 : 10;
     ctx.beginPath();
     ctx.roundRect(needleX - 3.5, trackY - 5, 7, trackH + 10, 3);
     ctx.fill();
@@ -3163,7 +3401,13 @@ const HUDRenderer = {
     ctx.textAlign = "left";
     ctx.fillStyle = CONFIG.COLORS.textMuted;
     ctx.font = "600 11px Segoe UI, sans-serif";
-    ctx.fillText("GREEN: Full Lock (100%)   AMBER: Partial Lock (50%)", trackX, panelY + 75);
+    ctx.fillText(
+      activeMachine && pulseSystem.streak >= 2
+        ? `GREEN: Full Beat   AMBER: Half Beat   •   Streak x${pulseSystem.streak}`
+        : "GREEN: Full Beat (PERFECT)   AMBER: Half Beat (GOOD)",
+      trackX,
+      panelY + 75
+    );
 
     ctx.textAlign = "right";
     ctx.fillText(
@@ -3436,6 +3680,9 @@ class GeyserSolenoidGame {
 
     if (pin.progress >= 100) {
       pin.locked = true;
+      if (sourceMachine) {
+        sourceMachine.complete = this.level.isMachineComplete(sourceMachine);
+      }
       this.totalPinsLocked += 1;
       if (isSweet) {
         this.perfectLocks += 1;
@@ -3507,16 +3754,19 @@ class GeyserSolenoidGame {
 
       if (timingQuality === "miss") {
         targetMachine.missFlash = 1;
+        this.pulseSystem.streak = 0;
+        this.pulseSystem.cooldown = CONFIG.PULSE.MISS_COOLDOWN;
         if (targetMachine.isTutorial) {
           this.level.tutorial.hadMiss = true;
         }
-        this.pulseSystem.lastResultLabel = "TIMING MISS";
+        const dir = this.level.getMachineMissDirection(targetMachine);
+        this.pulseSystem.lastResultLabel = `TOO ${dir}!`;
         this.pulseSystem.lastResultColor = CONFIG.COLORS.hazard;
         this.pulseSystem.addWave(targetMachine.x, targetMachine.coilY, 92, CONFIG.COLORS.hazard);
         this.pulseSystem.addText(
           targetMachine.x,
           targetMachine.y - 76,
-          "TIMING MISS",
+          `TOO ${dir}`,
           CONFIG.COLORS.hazard
         );
         this.particles.spawnBurst(
@@ -3530,26 +3780,43 @@ class GeyserSolenoidGame {
       }
 
       const isSweet = timingQuality === "sweet";
-      const gain = isSweet ? CONFIG.PULSE.SWEET_PROGRESS : CONFIG.PULSE.OUTER_PROGRESS;
       const pulseColor = isSweet ? CONFIG.COLORS.emerald : CONFIG.COLORS.brassLight;
+      this.pulseSystem.streak += 1;
       targetMachine.activationFlash = 1;
+
+      const beatState = this.level.advanceMachineBeat(targetMachine, timingQuality);
+      const streakSuffix = this.pulseSystem.streak >= 2 ? ` x${this.pulseSystem.streak}` : "";
 
       this.pulseSystem.addWave(targetMachine.x, targetMachine.coilY, 128, pulseColor);
       this.pulseSystem.addText(
         targetMachine.x,
         targetMachine.y - 82,
-        isSweet ? "SYNC PERFECT!" : "PULSE SENT!",
+        beatState.finished
+          ? isSweet
+            ? `SYNC PERFECT!${streakSuffix}`
+            : "LOCK PULSE SENT!"
+          : beatState.beatAdvanced
+            ? `BEAT ${beatState.beatNumber}/${targetMachine.totalBeats}!`
+            : "GOOD (+50% BEAT)",
         pulseColor
       );
       this.particles.spawnBurst(targetMachine.x, targetMachine.coilY, 16, pulseColor, 185);
-      this.pulseSystem.lastResultLabel = isSweet ? "MACHINE SYNCED!" : "PARTIAL SURGE (50%)";
+      this.pulseSystem.lastResultLabel = beatState.finished
+        ? isSweet
+          ? `MACHINE SYNCED!${streakSuffix}`
+          : "FINAL SURGE SENT!"
+        : beatState.beatAdvanced
+          ? `BEAT ${beatState.beatNumber}/${targetMachine.totalBeats} NEXT`
+          : `CHARGE ${beatState.percent}%`;
       this.pulseSystem.lastResultColor = pulseColor;
 
-      // Launch energy pulses along every cable to this machine's linked magnetic pin(s)
+      // Sync pin progress along the conduit cable(s) via a glowing energy pulse
       const linkedPins = this.level.getLinkedPins(targetMachine).filter((p) => !p.locked);
       for (const pin of linkedPins) {
+        const targetPercent = beatState.percent;
         this.level.emitCablePulse(targetMachine, pin, pulseColor, () => {
-          this.applyPinLockProgress(pin, gain, isSweet, targetMachine);
+          const delta = Math.max(0, targetPercent - pin.progress);
+          this.applyPinLockProgress(pin, delta, isSweet, targetMachine);
         });
       }
       return;
