@@ -316,8 +316,14 @@ const LEVEL_DATA = Object.freeze([
   {
     id: 2,
     name: "Core Manifold",
-    subtitle: "Activate SOL-B1 → SOL-B2 → SOL-B3 → SOL-B4 in sequence.",
+    subtitle: "Expanded Caldera — Seal 5 Solenoids & collect 3 Relief Valves.",
+    worldWidth: 1920,
     enforceSequence: true,
+    briefing: [
+      "Seal 5 Solenoids in order: ① → ② → ③ → ④ → ⑤",
+      "Collect 3 glowing Relief Valves to vent extra PSI",
+      "Ride Geysers east & follow edge arrows if off-screen",
+    ],
     spawn: { x: 74, y: CONFIG.FLOOR_Y - CONFIG.PLAYER.HEIGHT },
     timing: {
       needleSpeed: 0.96,
@@ -325,18 +331,21 @@ const LEVEL_DATA = Object.freeze([
       outerWidth: 0.31,
     },
     platforms: [
-      { x: 24, y: CONFIG.FLOOR_Y, w: 1232, h: 36, isFloor: true },
+      { x: 24, y: CONFIG.FLOOR_Y, w: 1872, h: 36, isFloor: true },
       { x: 120, y: 475, w: 150, h: 24 },
-      { x: 80, y: 285, w: 190, h: 24 },
+      { x: 80, y: 285, w: 195, h: 24 },
       { x: 430, y: 390, w: 220, h: 24 },
-      { x: 575, y: 220, w: 210, h: 24 },
-      { x: 820, y: 420, w: 190, h: 24 },
-      { x: 960, y: 320, w: 190, h: 24 },
+      { x: 575, y: 220, w: 215, h: 24 },
+      { x: 820, y: 420, w: 195, h: 24 },
+      { x: 1090, y: 315, w: 200, h: 24 },
+      { x: 1365, y: 390, w: 215, h: 24 },
+      { x: 1665, y: 255, w: 210, h: 24 },
     ],
     geysers: [
       { x: 292, y: CONFIG.FLOOR_Y - 16, w: 68, h: 16, boost: -980, steamHeight: 295 },
       { x: 475, y: 390 - 16, w: 68, h: 16, boost: -840, steamHeight: 190 },
-      { x: 1166, y: CONFIG.FLOOR_Y - 16, w: 68, h: 16, boost: -980, steamHeight: 270 },
+      { x: 1294, y: CONFIG.FLOOR_Y - 16, w: 68, h: 16, boost: -980, steamHeight: 290 },
+      { x: 1586, y: CONFIG.FLOOR_Y - 16, w: 68, h: 16, boost: -1020, steamHeight: 335 },
     ],
     hazards: [
       {
@@ -383,6 +392,33 @@ const LEVEL_DATA = Object.freeze([
         activeTime: 1.25,
         phase: 0.9,
       },
+      {
+        x: 1455,
+        y: CONFIG.FLOOR_Y - 16,
+        w: 72,
+        h: 16,
+        jetHeight: 106,
+        offTime: 1.6,
+        warnTime: 0.75,
+        activeTime: 1.4,
+        phase: 0.6,
+      },
+      {
+        x: 1730,
+        y: CONFIG.FLOOR_Y - 16,
+        w: 72,
+        h: 16,
+        jetHeight: 106,
+        offTime: 1.6,
+        warnTime: 0.75,
+        activeTime: 1.4,
+        phase: 2.0,
+      },
+    ],
+    reliefValves: [
+      { id: "VALVE-1", x: 195, y: 434 },
+      { id: "VALVE-2", x: 1190, y: 274 },
+      { id: "VALVE-3", x: 1392, y: CONFIG.FLOOR_Y - 44 },
     ],
     machines: [
       {
@@ -390,7 +426,7 @@ const LEVEL_DATA = Object.freeze([
         label: "West Coil",
         step: 1,
         color: "#5ce1ff", // Channel A — Cyan
-        x: 120,
+        x: 130,
         y: 285,
         pinIds: ["PIN-B1"],
         timing: {
@@ -425,11 +461,11 @@ const LEVEL_DATA = Object.freeze([
       },
       {
         id: "SOL-B3",
-        label: "East Coil",
+        label: "Bridge Coil",
         step: 3,
         color: "#c084fc", // Channel C — Violet
-        x: 998,
-        y: 320,
+        x: 1035,
+        y: CONFIG.FLOOR_Y,
         pinIds: ["PIN-B3"],
         timing: {
           needleSpeed: 0.90,
@@ -438,24 +474,43 @@ const LEVEL_DATA = Object.freeze([
           phase: 0.75,
           beats: [
             { center: 0.5, sweetWidth: 0.15, outerWidth: 0.33, speed: 0.90 },
-            { center: 0.32, sweetWidth: 0.14, outerWidth: 0.31, speed: 0.98 },
-            { center: 0.68, sweetWidth: 0.14, outerWidth: 0.30, speed: 1.04 },
+            { center: 0.34, sweetWidth: 0.14, outerWidth: 0.31, speed: 0.98 },
           ],
         },
       },
       {
         id: "SOL-B4",
-        label: "Core Drain",
+        label: "East Tower",
         step: 4,
         color: "#fb7185", // Channel D — Coral Rose
-        x: 525,
-        y: CONFIG.FLOOR_Y,
+        x: 1412,
+        y: 390,
         pinIds: ["PIN-B4"],
+        timing: {
+          needleSpeed: 0.94,
+          sweetWidth: 0.14,
+          outerWidth: 0.31,
+          phase: 0.25,
+          beats: [
+            { center: 0.5, sweetWidth: 0.14, outerWidth: 0.31, speed: 0.94 },
+            { center: 0.32, sweetWidth: 0.14, outerWidth: 0.30, speed: 1.02 },
+            { center: 0.68, sweetWidth: 0.14, outerWidth: 0.30, speed: 1.06 },
+          ],
+        },
+      },
+      {
+        id: "SOL-B5",
+        label: "Summit Core",
+        step: 5,
+        color: "#38bdf8", // Channel E — Sky Blue
+        x: 1715,
+        y: 255,
+        pinIds: ["PIN-B5"],
         timing: {
           needleSpeed: 0.96,
           sweetWidth: 0.14,
           outerWidth: 0.31,
-          phase: 0.3,
+          phase: 0.4,
           beats: [
             { center: 0.5, sweetWidth: 0.14, outerWidth: 0.31, speed: 0.96 },
             { center: 0.70, sweetWidth: 0.14, outerWidth: 0.30, speed: 1.05 },
@@ -465,10 +520,11 @@ const LEVEL_DATA = Object.freeze([
       },
     ],
     pins: [
-      { id: "PIN-B1", x: 215, y: 241 },
+      { id: "PIN-B1", x: 222, y: 241 },
       { id: "PIN-B2", x: 722, y: 176 },
-      { id: "PIN-B3", x: 1098, y: 276 },
-      { id: "PIN-B4", x: 618, y: CONFIG.FLOOR_Y - 44 },
+      { id: "PIN-B3", x: 1128, y: CONFIG.FLOOR_Y - 44 },
+      { id: "PIN-B4", x: 1510, y: 346 },
+      { id: "PIN-B5", x: 1815, y: 211 },
     ],
   },
 ]);
@@ -513,8 +569,9 @@ function moveToward(current, target, maxDelta) {
  * sub-stepping so fast falls or lag spikes can never tunnel through platforms.
  * Returns { justLanded, landingSpeed, hitCeiling, hitWall }.
  */
-function moveAndCollide(entity, platforms, dt) {
+function moveAndCollide(entity, platforms, dt, worldWidth = CONFIG.WIDTH) {
   const wasGrounded = entity.onGround;
+  const wallRight = worldWidth - CONFIG.WALL_LEFT;
   const maxMove = Math.max(Math.abs(entity.vx * dt), Math.abs(entity.vy * dt));
   const steps = Math.max(1, Math.ceil(maxMove / CONFIG.PLAYER.MAX_COLLISION_STEP));
   const stepDt = dt / steps;
@@ -546,8 +603,8 @@ function moveAndCollide(entity, platforms, dt) {
       entity.x = CONFIG.WALL_LEFT;
       entity.vx = 0;
       hitWall = true;
-    } else if (entity.x + entity.w > CONFIG.WALL_RIGHT) {
-      entity.x = CONFIG.WALL_RIGHT - entity.w;
+    } else if (entity.x + entity.w > wallRight) {
+      entity.x = wallRight - entity.w;
       entity.vx = 0;
       hitWall = true;
     }
@@ -625,7 +682,8 @@ function moveAndCollide(entity, platforms, dt) {
  * Safety check that nudges an entity cleanly above any platform it overlaps
  * (for example, on spawn or after a forced reset).
  */
-function ensureUnstuck(entity, platforms) {
+function ensureUnstuck(entity, platforms, worldWidth = CONFIG.WIDTH) {
+  const wallRight = worldWidth - CONFIG.WALL_LEFT;
   for (const plat of platforms) {
     if (rectsOverlap(entity, plat)) {
       entity.y = Math.max(CONFIG.CEILING_Y, plat.y - entity.h);
@@ -633,7 +691,7 @@ function ensureUnstuck(entity, platforms) {
       entity.onGround = true;
     }
   }
-  entity.x = clamp(entity.x, CONFIG.WALL_LEFT, CONFIG.WALL_RIGHT - entity.w);
+  entity.x = clamp(entity.x, CONFIG.WALL_LEFT, wallRight - entity.w);
   entity.y = clamp(entity.y, CONFIG.CEILING_Y, CONFIG.FLOOR_Y - entity.h);
 }
 
@@ -897,7 +955,7 @@ class Player {
     return true;
   }
 
-  update(dt, input, platforms, particles) {
+  update(dt, input, platforms, particles, worldWidth = CONFIG.WIDTH) {
     // Update timers
     if (this.invulnTimer > 0) {
       this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -985,7 +1043,7 @@ class Player {
     this.vy = Math.min(CONFIG.PLAYER.MAX_FALL_SPEED, this.vy + CONFIG.PLAYER.GRAVITY * dt);
 
     // Move and resolve platform collisions with sub-stepping
-    const result = moveAndCollide(this, platforms, dt);
+    const result = moveAndCollide(this, platforms, dt, worldWidth);
     if (result.justLanded) {
       this.fromGeyser = false;
       if (result.landingSpeed > 220) {
@@ -1144,18 +1202,19 @@ function createSeededRandom(seed) {
 const EnvironmentBuilder = {
   build(levelDef) {
     const isLevel2 = levelDef.id === 2;
+    const worldWidth = levelDef.worldWidth || CONFIG.WIDTH;
     const rng = createSeededRandom(levelDef.id * 9176 + 1337);
     const theme = ENVIRONMENT_THEMES[levelDef.id] || ENVIRONMENT_THEMES[1];
 
-    // Mountain ridge helper: returns polyline points across 0..WIDTH
+    // Mountain ridge helper: spans full worldWidth so scrolling reveals fresh peaks
     const makeRidge = (baseY, minHeight, maxHeight, segments, jaggedness) => {
       const points = [];
       for (let i = 0; i <= segments; i += 1) {
         const t = i / segments;
-        const x = t * CONFIG.WIDTH;
+        const x = t * worldWidth;
         const wave =
-          Math.sin(t * Math.PI * (2.2 + (isLevel2 ? 0.5 : 0)) + levelDef.id * 1.4) * 0.4 +
-          Math.sin(t * Math.PI * 5.6 + levelDef.id * 0.7) * 0.35 +
+          Math.sin(t * Math.PI * (2.2 + (isLevel2 ? 1.4 : 0)) + levelDef.id * 1.4) * 0.4 +
+          Math.sin(t * Math.PI * (isLevel2 ? 8.2 : 5.6) + levelDef.id * 0.7) * 0.35 +
           (rng() - 0.5) * jaggedness;
         const height = clamp(
           minHeight + (maxHeight - minHeight) * (0.5 + wave * 0.65),
@@ -1167,21 +1226,21 @@ const EnvironmentBuilder = {
       return points;
     };
 
-    const farMountains = makeRidge(CONFIG.FLOOR_Y, 175, 345, 22, 0.55);
-    const midMountains = makeRidge(CONFIG.FLOOR_Y, 110, 245, 18, 0.65);
-    const nearRidges = makeRidge(CONFIG.FLOOR_Y, 45, 130, 16, 0.75);
+    const farMountains = makeRidge(CONFIG.FLOOR_Y, 175, 345, isLevel2 ? 32 : 22, 0.55);
+    const midMountains = makeRidge(CONFIG.FLOOR_Y, 110, 245, isLevel2 ? 26 : 18, 0.65);
+    const nearRidges = makeRidge(CONFIG.FLOOR_Y, 45, 130, isLevel2 ? 24 : 16, 0.75);
 
     // Distant iconic smoking volcano cone
     const volcano = {
-      x: isLevel2 ? 390 : 860,
+      x: isLevel2 ? 640 : 860,
       baseY: CONFIG.FLOOR_Y - 110,
       peakY: isLevel2 ? 158 : 178,
-      baseHalfW: isLevel2 ? 245 : 230,
-      craterHalfW: isLevel2 ? 42 : 34,
+      baseHalfW: isLevel2 ? 275 : 230,
+      craterHalfW: isLevel2 ? 46 : 34,
     };
 
     // High drifting cloud / vapor ribbons
-    const clouds = Array.from({ length: 6 }, (_, i) => ({
+    const clouds = Array.from({ length: isLevel2 ? 9 : 6 }, (_, i) => ({
       x: i * 240 + rng() * 90,
       y: 96 + (i % 3) * 58 + rng() * 24,
       w: 170 + rng() * 140,
@@ -1191,7 +1250,7 @@ const EnvironmentBuilder = {
 
     // Subtle volcanic boulders tucked low behind the floor line (non-blocking)
     const boulders = [];
-    for (let x = 52; x < CONFIG.WIDTH - 60; x += 68 + rng() * 72) {
+    for (let x = 52; x < worldWidth - 60; x += 68 + rng() * 72) {
       const w = 36 + rng() * 54;
       const h = 14 + rng() * 26;
       const peakOffset = (rng() - 0.5) * w * 0.35;
@@ -1210,7 +1269,9 @@ const EnvironmentBuilder = {
           { x: 210, scale: 0.9, phase: 0.4 },
           { x: 525, scale: 0.75, phase: 1.8 },
           { x: 805, scale: 1.0, phase: 3.1 },
-          { x: 1095, scale: 0.8, phase: 4.5 },
+          { x: 1140, scale: 0.85, phase: 4.5 },
+          { x: 1470, scale: 0.95, phase: 2.2 },
+          { x: 1745, scale: 0.85, phase: 5.0 },
         ]
       : [
           { x: 165, scale: 0.85, phase: 0.5 },
@@ -1218,10 +1279,11 @@ const EnvironmentBuilder = {
           { x: 880, scale: 0.9, phase: 3.7 },
         ];
 
-    // Subterranean magma cracks spanning beneath FLOOR_Y
+    // Subterranean magma cracks spanning beneath FLOOR_Y across full worldWidth
+    const crackCount = isLevel2 ? 18 : 9;
     const cracks = [];
-    for (let i = 0; i < (isLevel2 ? 12 : 9); i += 1) {
-      const startX = 60 + i * (1160 / (isLevel2 ? 12 : 9)) + (rng() - 0.5) * 48;
+    for (let i = 0; i < crackCount; i += 1) {
+      const startX = 60 + i * ((worldWidth - 120) / crackCount) + (rng() - 0.5) * 48;
       const segs = [{ x: startX, y: CONFIG.FLOOR_Y + 6 }];
       let cx = startX;
       let cy = CONFIG.FLOOR_Y + 6;
@@ -1274,9 +1336,9 @@ const EnvironmentBuilder = {
       };
     });
 
-    // Subtle floating atmospheric dust / ember motes
-    const motes = Array.from({ length: 28 }, () => ({
-      x: CONFIG.WALL_LEFT + rng() * (CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT),
+    // Subtle floating atmospheric dust / ember motes spanning worldWidth
+    const motes = Array.from({ length: isLevel2 ? 42 : 28 }, () => ({
+      x: CONFIG.WALL_LEFT + rng() * (worldWidth - CONFIG.WALL_LEFT * 2),
       y: CONFIG.CEILING_Y + rng() * (CONFIG.FLOOR_Y - CONFIG.CEILING_Y),
       vx: (rng() - 0.35) * 14,
       vy: -10 - rng() * 20,
@@ -1286,6 +1348,7 @@ const EnvironmentBuilder = {
     }));
 
     return {
+      worldWidth,
       theme,
       farMountains,
       midMountains,
@@ -1309,8 +1372,16 @@ const EnvironmentBuilder = {
 class LevelRuntime {
   constructor(levelDef) {
     this.def = levelDef;
+    this.worldWidth = levelDef.worldWidth || CONFIG.WIDTH;
     this.environment = EnvironmentBuilder.build(levelDef);
     this.platforms = levelDef.platforms.map((p) => ({ ...p }));
+    this.reliefValves = (levelDef.reliefValves || []).map((v) => ({
+      ...v,
+      radius: 18,
+      collected: false,
+      bobPhase: Math.random() * Math.PI * 2,
+    }));
+    this.briefingTimer = Array.isArray(levelDef.briefing) && levelDef.briefing.length > 0 ? 11.0 : 0;
     this.geysers = levelDef.geysers.map((g) => ({
       ...g,
       activeFlash: 0,
@@ -1414,6 +1485,22 @@ class LevelRuntime {
 
   get lockedPinsCount() {
     return this.pins.reduce((sum, pin) => sum + (pin.locked ? 1 : 0), 0);
+  }
+
+  get totalValves() {
+    return this.reliefValves.length;
+  }
+
+  get collectedValvesCount() {
+    return this.reliefValves.reduce((sum, v) => sum + (v.collected ? 1 : 0), 0);
+  }
+
+  allValvesCollected() {
+    return this.collectedValvesCount >= this.totalValves;
+  }
+
+  allObjectivesComplete() {
+    return this.allPinsLocked() && this.allValvesCollected();
   }
 
   allPinsLocked() {
@@ -1649,6 +1736,14 @@ class LevelRuntime {
     // Advance tutorial completion banner countdown
     if (this.tutorial.completed && this.tutorial.doneTimer > 0) {
       this.tutorial.doneTimer = Math.max(0, this.tutorial.doneTimer - dt);
+    }
+
+    // Animate collectible relief valves & briefing fade timer
+    for (const v of this.reliefValves) {
+      v.bobPhase += dt * 3.8;
+    }
+    if (this.briefingTimer > 0) {
+      this.briefingTimer = Math.max(0, this.briefingTimer - dt);
     }
 
     // Animate magnetic solenoid pins
@@ -2014,9 +2109,10 @@ function sampleCablePoint(machine, pin, t) {
 }
 
 const WorldRenderer = {
-  /** Renders the full atmospheric geothermal backdrop, mountains, mist, and fumaroles. */
-  drawBackground(ctx, env, time) {
+  /** Renders the full atmospheric geothermal backdrop with subtle parallax scrolling. */
+  drawBackground(ctx, env, time, cameraX = 0) {
     const theme = env.theme;
+    const worldW = env.worldWidth || CONFIG.WIDTH;
 
     // 1. Atmospheric sky gradient filling the entire canvas
     const skyGrad = ctx.createLinearGradient(0, 0, 0, CONFIG.FLOOR_Y);
@@ -2026,12 +2122,13 @@ const WorldRenderer = {
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.FLOOR_Y);
 
-    // 2. Warm geothermal horizon glow / hidden sun scatter
+    // 2. Warm geothermal horizon glow / hidden sun scatter (slow parallax)
+    const sunX = theme.sun.x - cameraX * 0.1;
     const sunGrad = ctx.createRadialGradient(
-      theme.sun.x,
+      sunX,
       theme.sun.y,
       12,
-      theme.sun.x,
+      sunX,
       theme.sun.y,
       theme.sun.radius
     );
@@ -2044,7 +2141,7 @@ const WorldRenderer = {
     ctx.save();
     for (let i = 0; i < 4; i += 1) {
       const sway = Math.sin(time * 0.25 + i * 1.3) * 24;
-      const baseX = 240 + i * 260 + sway;
+      const baseX = 240 + i * 260 + sway - cameraX * 0.14;
       ctx.fillStyle = theme.rayColor;
       ctx.beginPath();
       ctx.moveTo(baseX, 0);
@@ -2058,7 +2155,8 @@ const WorldRenderer = {
 
     // 3. Drifting vapor clouds across the upper sky
     for (const cloud of env.clouds) {
-      const cx = ((cloud.x + time * cloud.speed) % (CONFIG.WIDTH + cloud.w * 2)) - cloud.w;
+      const span = Math.max(CONFIG.WIDTH, worldW * 0.72) + cloud.w * 2;
+      const cx = ((cloud.x + time * cloud.speed - cameraX * 0.15) % span + span) % span - cloud.w;
       const grad = ctx.createRadialGradient(
         cx,
         cloud.y,
@@ -2075,43 +2173,58 @@ const WorldRenderer = {
       ctx.fill();
     }
 
-    // 4. Far mountain range silhouette
-    this._drawMountainLayer(ctx, env.farMountains, theme.farColor, theme.farRim, 1.5);
+    // 4. Far mountain range silhouette (slow parallax)
+    ctx.save();
+    ctx.translate(-cameraX * 0.18, 0);
+    this._drawMountainLayer(ctx, env.farMountains, theme.farColor, theme.farRim, 1.5, worldW);
+    ctx.restore();
 
     // Atmospheric mist band between far range and volcano
     this._drawMistBand(ctx, 320, 140, theme.mistRgb, 0.16);
 
     // 5. Iconic distant volcano cone with crater glow and drifting plume
+    ctx.save();
+    ctx.translate(-cameraX * 0.22, 0);
     this._drawVolcano(ctx, env.volcano, theme, time);
+    ctx.restore();
 
     // 6. Mid volcanic mountain range
-    this._drawMountainLayer(ctx, env.midMountains, theme.midColor, theme.midRim, 1.8);
+    ctx.save();
+    ctx.translate(-cameraX * 0.34, 0);
+    this._drawMountainLayer(ctx, env.midMountains, theme.midColor, theme.midRim, 1.8, worldW);
+    ctx.restore();
 
     // Mist band separating mid mountains from near ridges
     this._drawMistBand(ctx, 415, 130, theme.mistRgb, 0.18);
 
-    // 7. Distant valley fumaroles (soft ambient vapor plumes behind platforms)
+    // 7. Distant valley fumaroles (world-synced depth)
+    ctx.save();
+    ctx.translate(-cameraX * 0.65, 0);
     this._drawBackgroundFumaroles(ctx, env.fumaroles, theme, time);
+    ctx.restore();
 
     // 8. Near volcanic ridge silhouette
-    this._drawMountainLayer(ctx, env.nearRidges, theme.nearColor, theme.nearRim, 1.5);
+    ctx.save();
+    ctx.translate(-cameraX * 0.52, 0);
+    this._drawMountainLayer(ctx, env.nearRidges, theme.nearColor, theme.nearRim, 1.5, worldW);
+    ctx.restore();
 
     // Ground-hugging caldera mist for rich depth behind playable floor
     this._drawMistBand(ctx, CONFIG.FLOOR_Y - 82, 92, theme.mistRgb, 0.22);
 
-    // 9. Low volcanic basalt boulder outcrops resting behind floor crust
+    // 9–11. World-space boulders, conduit pipes, and ambient motes aligned with camera
+    ctx.save();
+    ctx.translate(-cameraX, 0);
     this._drawFloorBoulders(ctx, env.boulders, theme);
-
-    // 10. Subtle distant geothermal station support pylons (low contrast)
-    this._drawDistantPipes(ctx, theme, time);
-
-    // 11. Subtle drifting atmospheric motes / warm embers
-    this._drawAmbientMotes(ctx, env.motes, theme, time);
+    this._drawDistantPipes(ctx, theme, time, worldW);
+    this._drawAmbientMotes(ctx, env.motes, theme, time, worldW);
+    ctx.restore();
   },
 
-  /** Draws foreground volcanic crust, side basalt walls, and subterranean magma veins. */
-  drawChamberFrame(ctx, env, time) {
+  /** Draws foreground volcanic crust, magma fissures, and outer basalt walls across worldWidth. */
+  drawChamberFrame(ctx, env, time, cameraX = 0) {
     const theme = env.theme;
+    const worldW = env.worldWidth || CONFIG.WIDTH;
 
     // Deep subterranean rock beneath FLOOR_Y (houses the bottom Timing HUD)
     const earthGrad = ctx.createLinearGradient(0, CONFIG.FLOOR_Y, 0, CONFIG.HEIGHT);
@@ -2121,8 +2234,9 @@ const WorldRenderer = {
     ctx.fillStyle = earthGrad;
     ctx.fillRect(0, CONFIG.FLOOR_Y, CONFIG.WIDTH, CONFIG.HEIGHT - CONFIG.FLOOR_Y);
 
-    // Glowing geothermal fissure cracks branching through the rock strata
+    // Glowing geothermal fissure cracks scrolling cleanly with the chamber floor
     ctx.save();
+    ctx.translate(-cameraX, 0);
     for (const crack of env.cracks) {
       const pulse = 0.42 + 0.25 * Math.sin(time * 2.1 + crack.phase);
       ctx.strokeStyle = `rgba(${theme.magmaRgb}, ${pulse.toFixed(3)})`;
@@ -2140,6 +2254,16 @@ const WorldRenderer = {
       ctx.lineWidth = crack.width * 0.65;
       ctx.stroke();
     }
+
+    // Left & right physical canyon walls at 0 and worldW
+    this._drawSideBasaltWall(ctx, env.leftColumns, theme, 0);
+    this._drawSideBasaltWall(ctx, env.rightColumns, theme, worldW);
+
+    const lampYs = [195, 395];
+    for (const ly of lampYs) {
+      this._drawWallLantern(ctx, CONFIG.WALL_LEFT, ly, 1, theme, time);
+      this._drawWallLantern(ctx, worldW - CONFIG.WALL_LEFT, ly, -1, theme, time);
+    }
     ctx.restore();
 
     // Soft top rim atmospheric veil behind top HUD so text stays crisp
@@ -2154,29 +2278,18 @@ const WorldRenderer = {
     ctx.strokeStyle = "rgba(217, 154, 78, 0.26)";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(CONFIG.WALL_LEFT, CONFIG.CEILING_Y);
-    ctx.lineTo(CONFIG.WALL_RIGHT, CONFIG.CEILING_Y);
+    ctx.moveTo(0, CONFIG.CEILING_Y);
+    ctx.lineTo(CONFIG.WIDTH, CONFIG.CEILING_Y);
     ctx.stroke();
-
-    // Sculpted hexagonal basalt column walls along left (0..24) and right (1256..1280)
-    this._drawSideBasaltWall(ctx, env.leftColumns, theme);
-    this._drawSideBasaltWall(ctx, env.rightColumns, theme);
-
-    // Warm industrial lantern sconces mounted on the outer canyon walls
-    const lampYs = [195, 395];
-    for (const ly of lampYs) {
-      this._drawWallLantern(ctx, CONFIG.WALL_LEFT, ly, 1, theme, time);
-      this._drawWallLantern(ctx, CONFIG.WALL_RIGHT, ly, -1, theme, time);
-    }
   },
 
-  _drawMountainLayer(ctx, points, fillColor, rimColor, rimWidth) {
+  _drawMountainLayer(ctx, points, fillColor, rimColor, rimWidth, worldW = CONFIG.WIDTH) {
     ctx.beginPath();
     ctx.moveTo(0, CONFIG.FLOOR_Y);
     for (const pt of points) {
       ctx.lineTo(pt.x, pt.y);
     }
-    ctx.lineTo(CONFIG.WIDTH, CONFIG.FLOOR_Y);
+    ctx.lineTo(worldW, CONFIG.FLOOR_Y);
     ctx.closePath();
     ctx.fillStyle = fillColor;
     ctx.fill();
@@ -2309,9 +2422,9 @@ const WorldRenderer = {
     }
   },
 
-  _drawDistantPipes(ctx, theme, time) {
+  _drawDistantPipes(ctx, theme, time, worldW = CONFIG.WIDTH) {
     // Low-contrast background industrial conduits tying the station into the valley
-    const pipeXs = [152, 772, 1184];
+    const pipeXs = worldW > CONFIG.WIDTH ? [152, 772, 1210, 1560, 1835] : [152, 772, 1184];
     for (const px of pipeXs) {
       ctx.fillStyle = "rgba(38, 32, 29, 0.45)";
       ctx.fillRect(px, CONFIG.CEILING_Y, 22, CONFIG.FLOOR_Y - CONFIG.CEILING_Y);
@@ -2337,14 +2450,13 @@ const WorldRenderer = {
     ctx.stroke();
   },
 
-  _drawAmbientMotes(ctx, motes, theme, time) {
+  _drawAmbientMotes(ctx, motes, theme, time, worldW = CONFIG.WIDTH) {
+    const spanX = worldW - CONFIG.WALL_LEFT * 2;
     ctx.save();
     for (const m of motes) {
       const mx =
         CONFIG.WALL_LEFT +
-        (((m.x - CONFIG.WALL_LEFT + m.vx * time) % (CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT) +
-          (CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT)) %
-          (CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT));
+        (((m.x - CONFIG.WALL_LEFT + m.vx * time) % spanX + spanX) % spanX);
       const my =
         CONFIG.CEILING_Y +
         (((m.y - CONFIG.CEILING_Y + m.vy * time) % (CONFIG.FLOOR_Y - CONFIG.CEILING_Y) +
@@ -2360,9 +2472,9 @@ const WorldRenderer = {
     ctx.restore();
   },
 
-  _drawSideBasaltWall(ctx, side, theme) {
+  _drawSideBasaltWall(ctx, side, theme, worldW = CONFIG.WIDTH) {
     for (const seg of side.cols) {
-      const x = side.isRight ? CONFIG.WIDTH - seg.depth : 0;
+      const x = side.isRight ? worldW - seg.depth : 0;
       ctx.fillStyle = seg.shade > 0.5 ? theme.frameRock : theme.rockDark;
       ctx.fillRect(x, seg.y, seg.depth, seg.h + 1);
 
@@ -3289,13 +3401,165 @@ const WorldRenderer = {
     ctx.restore();
   },
 
+  /** Draws collectible brass Relief Valves (additional Level 2 pressure-venting objective). */
+  drawReliefValves(ctx, valves, time) {
+    for (const v of valves) {
+      if (v.collected) {
+        continue;
+      }
+      const bobY = v.y + Math.sin(v.bobPhase) * 5;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 5 + v.bobPhase);
+
+      ctx.save();
+      ctx.translate(v.x, bobY);
+
+      // Soft warm cyan/gold halo beacon
+      const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 32 + pulse * 6);
+      glow.addColorStop(0, "rgba(255, 214, 102, 0.55)");
+      glow.addColorStop(0.55, "rgba(92, 225, 255, 0.25)");
+      glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 32 + pulse * 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating brass valve wheel
+      ctx.save();
+      ctx.rotate(time * 0.9);
+      ctx.strokeStyle = "#ffd166";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.stroke();
+
+      for (let i = 0; i < 4; i += 1) {
+        const a = (Math.PI * i) / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * -14, Math.sin(a) * -14);
+        ctx.lineTo(Math.cos(a) * 14, Math.sin(a) * 14);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Glowing core jewel
+      ctx.fillStyle = CONFIG.COLORS.cyan;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Compact tag
+      ctx.fillStyle = "#ffe59e";
+      ctx.font = "800 9px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("VALVE (-12 PSI)", 0, -23);
+
+      ctx.restore();
+    }
+  },
+
+  /** Draws Level 2 briefing instructions & live objectives card in top-left playfield. */
+  drawBriefingCard(ctx, level) {
+    const lines = level.def.briefing;
+    if (!Array.isArray(lines) || lines.length === 0) {
+      return;
+    }
+    const cardX = 24;
+    const cardY = 96;
+    const showFull = level.briefingTimer > 0 && !level.allObjectivesComplete();
+    const cardW = showFull ? 360 : 254;
+    const cardH = showFull ? 88 : 42;
+
+    ctx.save();
+    ctx.fillStyle = level.allObjectivesComplete()
+      ? "rgba(14, 48, 36, 0.92)"
+      : "rgba(10, 20, 29, 0.88)";
+    ctx.strokeStyle = level.allObjectivesComplete()
+      ? CONFIG.COLORS.emerald
+      : CONFIG.COLORS.brassLight;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = CONFIG.COLORS.brassLight;
+    ctx.font = "800 10.5px Segoe UI, sans-serif";
+    ctx.fillText(
+      `SECTOR 2 OBJECTIVES  •  PINS ${level.lockedPinsCount}/${level.totalPins}  •  VALVES ${level.collectedValvesCount}/${level.totalValves}`,
+      cardX + 12,
+      cardY + 18
+    );
+
+    if (showFull) {
+      ctx.fillStyle = "#ddeaf2";
+      ctx.font = "600 11px Segoe UI, sans-serif";
+      lines.forEach((line, i) => {
+        ctx.fillText(line, cardX + 12, cardY + 38 + i * 17);
+      });
+    } else {
+      ctx.fillStyle = level.allValvesCollected() ? CONFIG.COLORS.emerald : CONFIG.COLORS.cyan;
+      ctx.font = "600 10.5px Segoe UI, sans-serif";
+      ctx.fillText(
+        level.allValvesCollected()
+          ? "✓ All Relief Valves vented!"
+          : `Find remaining Relief Valve (${level.totalValves - level.collectedValvesCount} left)`,
+        cardX + 12,
+        cardY + 34
+      );
+    }
+
+    ctx.restore();
+  },
+
+  /** Draws subtle edge arrows when the next solenoid machine or final valve is off-screen. */
+  drawOffscreenWaypoints(ctx, level, cameraX, time) {
+    const target =
+      level.getNextSequenceMachine() ||
+      level.reliefValves.find((v) => !v.collected) ||
+      null;
+    if (!target) {
+      return;
+    }
+
+    const screenX = target.x - cameraX;
+    const isOffLeft = screenX < 36;
+    const isOffRight = screenX > CONFIG.WIDTH - 36;
+    if (!isOffLeft && !isOffRight) {
+      return;
+    }
+
+    const isMachine = Array.isArray(target.pinIds);
+    const label = isMachine ? `NEXT: ${target.id}` : `VALVE: ${target.id}`;
+    const color = isMachine ? target.color : "#ffd166";
+    const pulse = 0.78 + 0.22 * Math.sin(time * 6);
+    const y = clamp(target.y - (isMachine ? 38 : 0), 175, 505);
+    const x = isOffRight ? CONFIG.WIDTH - 96 : 96;
+
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = "rgba(10, 18, 25, 0.9)";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(x - 62, y - 15, 124, 30, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.font = "800 11px Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(isOffRight ? `${label}  →` : `←  ${label}`, x, y + 4);
+    ctx.restore();
+  },
+
   drawLevelTransitionBanner(ctx, levelName, nextName) {
     ctx.save();
-    ctx.fillStyle = "rgba(9, 16, 23, 0.82)";
+    ctx.fillStyle = "rgba(9, 16, 23, 0.86)";
     ctx.strokeStyle = CONFIG.COLORS.emerald;
     ctx.lineWidth = 2;
-    const boxW = 540;
-    const boxH = 112;
+    const boxW = 600;
+    const boxH = 136;
     const boxX = (CONFIG.WIDTH - boxW) / 2;
     const boxY = (CONFIG.HEIGHT - boxH) / 2 - 20;
     ctx.beginPath();
@@ -3306,18 +3570,22 @@ const WorldRenderer = {
     ctx.textAlign = "center";
     ctx.fillStyle = CONFIG.COLORS.emerald;
     ctx.font = "800 16px Segoe UI, sans-serif";
-    ctx.fillText(`${levelName.toUpperCase()} SEALED`, CONFIG.WIDTH / 2, boxY + 42);
+    ctx.fillText(`${levelName.toUpperCase()} SEALED`, CONFIG.WIDTH / 2, boxY + 40);
 
     ctx.fillStyle = CONFIG.COLORS.text;
     ctx.font = "700 26px Segoe UI, sans-serif";
-    ctx.fillText(`Entering ${nextName}...`, CONFIG.WIDTH / 2, boxY + 78);
+    ctx.fillText(`Entering ${nextName} (Expanded Sector)`, CONFIG.WIDTH / 2, boxY + 76);
+
+    ctx.fillStyle = CONFIG.COLORS.brassLight;
+    ctx.font = "600 13px Segoe UI, sans-serif";
+    ctx.fillText("Seal 5 Solenoids in sequence & collect 3 Relief Valves!", CONFIG.WIDTH / 2, boxY + 108);
     ctx.restore();
   },
 };
 
 const HUDRenderer = {
   /** Draws reserved HUD areas for Pin Lock Progress, Integrity, Level, Central Pressure Gauge, and Pulse Timing. */
-  draw(ctx, level, player, pulseSystem, elapsedTime, showActiveDetails, activeMachine, pressureSystem, worldTime) {
+  draw(ctx, level, player, pulseSystem, elapsedTime, showActiveDetails, activeMachine, pressureSystem, worldTime, cameraX = 0) {
     // 1. Top-left HUD area: PIN LOCK PROGRESS
     this._drawPanel(ctx, 24, 12, 330, 54);
     ctx.textAlign = "left";
@@ -3331,9 +3599,10 @@ const HUDRenderer = {
     ctx.font = "800 15px Segoe UI, sans-serif";
     ctx.fillText(`${lockedCount} / ${totalCount}`, 38, 52);
 
-    // Individual solenoid pin lock slots
+    // Individual solenoid pin lock slots (auto-fit width for 3, 4, or 5 pins)
     const slotStartX = 96;
-    const slotGap = 44;
+    const slotW = totalCount > 4 ? 30 : 34;
+    const slotGap = totalCount > 4 ? 42 : 44;
     for (let i = 0; i < totalCount; i += 1) {
       const pin = level.pins[i];
       const sx = slotStartX + i * slotGap;
@@ -3342,17 +3611,64 @@ const HUDRenderer = {
       ctx.strokeStyle = pin.locked ? CONFIG.COLORS.emerald : "rgba(158, 179, 194, 0.45)";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(sx, sy, 34, 16, 4);
+      ctx.roundRect(sx, sy, slotW, 16, 4);
       ctx.fill();
       ctx.stroke();
 
       if (pin.progress > 0) {
         ctx.fillStyle = pin.locked ? CONFIG.COLORS.emerald : CONFIG.COLORS.brassLight;
-        const fillW = Math.round(((34 - 4) * pin.progress) / 100);
+        const fillW = Math.round(((slotW - 4) * pin.progress) / 100);
         ctx.beginPath();
         ctx.roundRect(sx + 2, sy + 2, fillW, 12, 3);
         ctx.fill();
       }
+    }
+
+    // Compact Sector Radar bar for wide scrolling chambers (Level 2: 1920 px)
+    if (showActiveDetails && level.worldWidth > CONFIG.WIDTH) {
+      const rx = 24;
+      const ry = 74;
+      const rw = 330;
+      const rh = 14;
+      const scale = rw / level.worldWidth;
+
+      ctx.fillStyle = "rgba(10, 18, 25, 0.85)";
+      ctx.strokeStyle = "rgba(217, 154, 78, 0.42)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, rw, rh, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Visible camera viewport highlight box
+      const vx = rx + (cameraX || 0) * scale;
+      const vw = CONFIG.WIDTH * scale;
+      ctx.fillStyle = "rgba(92, 225, 255, 0.14)";
+      ctx.strokeStyle = "rgba(92, 225, 255, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.fillRect(vx, ry + 1, vw, rh - 2);
+      ctx.strokeRect(vx, ry + 1, vw, rh - 2);
+
+      // Solenoid machine dots
+      for (const m of level.machines) {
+        ctx.fillStyle = m.complete ? CONFIG.COLORS.emerald : m.color;
+        ctx.beginPath();
+        ctx.arc(rx + m.x * scale, ry + rh / 2, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Uncollected relief valve diamonds
+      for (const v of level.reliefValves) {
+        if (v.collected) continue;
+        ctx.fillStyle = "#ffd166";
+        ctx.fillRect(rx + v.x * scale - 2, ry + rh / 2 - 2, 4, 4);
+      }
+
+      // Player marker
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(rx + player.centerX * scale, ry + rh / 2, 2.6, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // 2. Top-center HUD area: LEVEL & INTEGRITY
@@ -3530,11 +3846,11 @@ const HUDRenderer = {
       trackX + trackW,
       panelY + 75
     );
-    // 4. Top-right Activation Sequence strip (below Pause/Restart buttons)
+    // 4. Top-right Activation Sequence strip (auto-fits 3, 4, or 5 machines)
     if (showActiveDetails && level.machines.length > 0) {
-      const chipW = 104;
+      const chipW = level.machines.length > 4 ? 88 : 104;
       const chipH = 26;
-      const gap = 14;
+      const gap = level.machines.length > 4 ? 10 : 14;
       const totalStripW = level.machines.length * chipW + (level.machines.length - 1) * gap;
       const padX = 12;
       const stripW = totalStripW + padX * 2;
@@ -3859,10 +4175,12 @@ class GeyserSolenoidGame {
 
     this.levelIndex = 0;
     this.level = new LevelRuntime(LEVEL_DATA[0]);
+    this.cameraX = 0;
     this.worldTime = 0;
     this.runTime = 0;
     this.perfectLocks = 0;
     this.totalPinsLocked = 0;
+    this.valvesCollected = 0;
     this.transitionTimer = 0;
     this.lastFrameTime = 0;
 
@@ -3918,6 +4236,7 @@ class GeyserSolenoidGame {
     this.runTime = 0;
     this.perfectLocks = 0;
     this.totalPinsLocked = 0;
+    this.valvesCollected = 0;
     this.loadLevel(0, true);
     this.state.setState(GAME_STATES.PLAYING);
     this.canvas.focus();
@@ -3972,12 +4291,26 @@ class GeyserSolenoidGame {
     }
   }
 
+  getWorldMouse() {
+    return {
+      x: this.input.mouse.x + this.cameraX,
+      y: this.input.mouse.y,
+      inside: this.input.mouse.inside,
+      down: this.input.mouse.down,
+    };
+  }
+
+  getMaxCameraX() {
+    return Math.max(0, this.level.worldWidth - CONFIG.WIDTH);
+  }
+
   loadLevel(index, clearEffects) {
     this.levelIndex = clamp(index, 0, LEVEL_DATA.length - 1);
     const levelDef = LEVEL_DATA[this.levelIndex];
     this.level = new LevelRuntime(levelDef);
+    this.cameraX = 0;
     this.player.reset(levelDef.spawn.x, levelDef.spawn.y);
-    ensureUnstuck(this.player, this.level.platforms);
+    ensureUnstuck(this.player, this.level.platforms, this.level.worldWidth);
     this.pulseSystem.reset(levelDef.timing);
     this.pressure.reset(
       levelDef.id === 2 ? CONFIG.PRESSURE.START_L2 : CONFIG.PRESSURE.START_L1,
@@ -4020,8 +4353,12 @@ class GeyserSolenoidGame {
         this.level.tutorial.doneTimer = CONFIG.PULSE.TUTORIAL_DONE_DISPLAY;
       }
 
-      if (this.level.allPinsLocked()) {
+      if (this.level.allObjectivesComplete()) {
         this.handleLevelComplete();
+      } else if (this.level.allPinsLocked() && !this.level.allValvesCollected()) {
+        this.pulseSystem.lastResultLabel = "VALVES REMAINING!";
+        this.pulseSystem.lastResultColor = "#ffd166";
+        this.pulseSystem.addText(pin.x, pin.y - 54, "COLLECT RELIEF VALVES!", "#ffd166");
       }
     } else {
       this.pulseSystem.lastResultLabel = "PARTIAL LOCK (50%)";
@@ -4040,8 +4377,9 @@ class GeyserSolenoidGame {
       return;
     }
 
-    const targetMachine = findTargetMachine(this.player, this.level, this.input.mouse);
-    const targetPin = findTargetPin(this.player, this.level, this.input.mouse);
+    const worldMouse = this.getWorldMouse();
+    const targetMachine = findTargetMachine(this.player, this.level, worldMouse);
+    const targetPin = findTargetPin(this.player, this.level, worldMouse);
 
     // Sync timing evaluation with the targeted solenoid machine when present
     const timingQuality = targetMachine
@@ -4153,11 +4491,11 @@ class GeyserSolenoidGame {
 
     // 2. Fallback direct magnetic pin pulse (if player stands right next to a pin)
     const waveOriginX =
-      source === "mouse" && targetPin && this.input.mouse.inside
+      source === "mouse" && targetPin && worldMouse.inside
         ? targetPin.x
         : this.player.centerX;
     const waveOriginY =
-      source === "mouse" && targetPin && this.input.mouse.inside
+      source === "mouse" && targetPin && worldMouse.inside
         ? targetPin.y
         : this.player.centerY;
 
@@ -4213,7 +4551,7 @@ class GeyserSolenoidGame {
     } else {
       this.ui.winStats.textContent =
         `Cleared all ${LEVEL_DATA.length} levels • Pins locked: ${this.totalPinsLocked} ` +
-        `• Perfect locks: ${this.perfectLocks} • Time: ${formatTime(this.runTime)}`;
+        `• Valves: ${this.valvesCollected} • Perfect locks: ${this.perfectLocks} • Time: ${formatTime(this.runTime)}`;
       this.input.clearHeldInputs();
       this.state.setState(GAME_STATES.WIN);
     }
@@ -4284,10 +4622,35 @@ class GeyserSolenoidGame {
       }
     }
 
-    this.player.update(dt, this.input, this.level.platforms, this.particles);
-    const activeMachine = findTargetMachine(this.player, this.level, this.input.mouse);
-    const activePin = findTargetPin(this.player, this.level, this.input.mouse);
+    this.player.update(dt, this.input, this.level.platforms, this.particles, this.level.worldWidth);
+
+    // Smooth horizontal camera follow inside expanded scrolling levels
+    const targetCamX = clamp(this.player.centerX - CONFIG.WIDTH / 2, 0, this.getMaxCameraX());
+    this.cameraX += (targetCamX - this.cameraX) * Math.min(1, dt * 6.5);
+
+    const worldMouse = this.getWorldMouse();
+    const activeMachine = findTargetMachine(this.player, this.level, worldMouse);
+    const activePin = findTargetPin(this.player, this.level, worldMouse);
     this.player.nearPin = Boolean(activeMachine || activePin);
+
+    // Collect Relief Valves (Level 2 secondary objective — immediately vents -12 PSI)
+    for (const valve of this.level.reliefValves) {
+      if (valve.collected) {
+        continue;
+      }
+      if (distance(this.player.centerX, this.player.centerY, valve.x, valve.y) <= valve.radius + 26) {
+        valve.collected = true;
+        this.valvesCollected += 1;
+        this.pressure.adjust(-12, `${valve.id} VENTED`);
+        this.particles.spawnBurst(valve.x, valve.y, 18, "#ffd166", 195);
+        this.pulseSystem.addWave(valve.x, valve.y, 92, "#ffd166");
+        this.pulseSystem.addText(valve.x, valve.y - 28, "VALVE VENTED -12 PSI", "#ffd166");
+        if (this.level.allObjectivesComplete()) {
+          this.handleLevelComplete();
+          return;
+        }
+      }
+    }
 
     // Advance tutorial guidance once the player approaches the tutorial solenoid
     if (
@@ -4369,30 +4732,40 @@ class GeyserSolenoidGame {
   render() {
     const ctx = this.ctx;
     const env = this.level.environment;
-    WorldRenderer.drawBackground(ctx, env, this.worldTime);
-    WorldRenderer.drawChamberFrame(ctx, env, this.worldTime);
+    const activePlay = this.state.is(GAME_STATES.PLAYING);
+    const worldMouse = this.getWorldMouse();
+    const targetMachine = activePlay
+      ? findTargetMachine(this.player, this.level, worldMouse)
+      : null;
+    const targetPin = activePlay && !targetMachine
+      ? findTargetPin(this.player, this.level, worldMouse)
+      : null;
+
+    // Parallax atmospheric backdrop & frame strata
+    WorldRenderer.drawBackground(ctx, env, this.worldTime, this.cameraX);
+    WorldRenderer.drawChamberFrame(ctx, env, this.worldTime, this.cameraX);
+
+    // World-space gameplay layer translated by cameraX
+    ctx.save();
+    ctx.translate(-this.cameraX, 0);
     WorldRenderer.drawPlatforms(ctx, this.level.platforms, env);
     WorldRenderer.drawGeysers(ctx, this.level.geysers, env, this.worldTime);
     WorldRenderer.drawHazards(ctx, this.level.hazards, env.theme, this.worldTime);
-
-    const activePlay = this.state.is(GAME_STATES.PLAYING);
-    const targetMachine = activePlay
-      ? findTargetMachine(this.player, this.level, this.input.mouse)
-      : null;
-    const targetPin = activePlay && !targetMachine
-      ? findTargetPin(this.player, this.level, this.input.mouse)
-      : null;
-
     WorldRenderer.drawMachineCables(ctx, this.level, targetMachine, this.worldTime);
     WorldRenderer.drawSolenoidMachines(ctx, this.level, targetMachine, this.worldTime);
     WorldRenderer.drawPins(ctx, this.level.pins, targetPin);
+    WorldRenderer.drawReliefValves(ctx, this.level.reliefValves, this.worldTime);
     this.particles.draw(ctx);
     this.player.draw(ctx);
     WorldRenderer.drawPulseEffects(ctx, this.pulseSystem);
-    WorldRenderer.drawMouseReticle(ctx, this.player, this.input.mouse, activePlay);
+    WorldRenderer.drawMouseReticle(ctx, this.player, worldMouse, activePlay);
+    ctx.restore();
 
+    // Screen-space guidance, off-screen waypoints, and HUD
     if (activePlay) {
       WorldRenderer.drawTutorialCard(ctx, this.level, this.worldTime);
+      WorldRenderer.drawBriefingCard(ctx, this.level);
+      WorldRenderer.drawOffscreenWaypoints(ctx, this.level, this.cameraX, this.worldTime);
     }
 
     HUDRenderer.draw(
@@ -4404,7 +4777,8 @@ class GeyserSolenoidGame {
       activePlay,
       targetMachine,
       this.pressure,
-      this.worldTime
+      this.worldTime,
+      this.cameraX
     );
 
     if (this.transitionTimer > 0 && this.levelIndex < LEVEL_DATA.length - 1) {
