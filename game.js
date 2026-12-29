@@ -324,6 +324,15 @@ const LEVEL_DATA = Object.freeze([
       { id: "PIN-A2", x: 618, y: 356 },
       { id: "PIN-A3", x: 1068, y: 286 },
     ],
+    sequencePuzzles: [
+      {
+        id: "VAULT-A",
+        name: "Intake Tandem Lock",
+        machineIds: ["SOL-A1", "SOL-A2"],
+        instruction: "After SOL-T1, lock SOL-A1 → SOL-A2 in order",
+        rewardRelief: -8,
+      },
+    ],
   },
   {
     id: 2,
@@ -541,6 +550,15 @@ const LEVEL_DATA = Object.freeze([
       { id: "PIN-B3", x: 1128, y: CONFIG.FLOOR_Y - 44 },
       { id: "PIN-B4", x: 1510, y: 346 },
       { id: "PIN-B5", x: 1815, y: 211 },
+    ],
+    sequencePuzzles: [
+      {
+        id: "VAULT-B",
+        name: "Core Triple Lock",
+        machineIds: ["SOL-B3", "SOL-B4", "SOL-B5"],
+        instruction: "Lock east trio in order: SOL-B3 → SOL-B4 → SOL-B5",
+        rewardRelief: -10,
+      },
     ],
   },
 ]);
@@ -1487,6 +1505,34 @@ class LevelRuntime {
     });
     this.machines.sort((a, b) => a.step - b.step);
 
+    // Build advanced multi-solenoid pin lock sequence puzzles
+    this.sequencePuzzles = (levelDef.sequencePuzzles || []).map((p) => {
+      p.machineIds.forEach((mId, keyIdx) => {
+        const machine = this.machines.find((m) => m.id === mId);
+        if (machine) {
+          machine.puzzleId = p.id;
+          machine.puzzleKeyIndex = keyIdx + 1;
+          machine.puzzleTotalKeys = p.machineIds.length;
+          for (const pinId of machine.pinIds) {
+            const pin = pinById.get(pinId);
+            if (pin) {
+              pin.puzzleId = p.id;
+              pin.puzzleKeyIndex = keyIdx + 1;
+              pin.puzzleTotalKeys = p.machineIds.length;
+            }
+          }
+        }
+      });
+      return {
+        ...p,
+        solved: false,
+        correctFlash: 0,
+        errorFlash: 0,
+        feedbackTimer: 0,
+        lastFeedback: "",
+      };
+    });
+
     // Traveling glowing pulse packets sent from a solenoid machine to its linked pin(s)
     this.cablePulses = [];
 
@@ -1551,6 +1597,59 @@ class LevelRuntime {
   /** Returns the next solenoid machine required in sequence order (or null when all sealed). */
   getNextSequenceMachine() {
     return this.machines.find((m) => !this.isMachineComplete(m)) || null;
+  }
+
+  /** Returns live progress for a multi-solenoid pin lock sequence puzzle. */
+  getPuzzleProgress(puzzle) {
+    const machines = puzzle.machineIds
+      .map((id) => this.getMachineById(id))
+      .filter((m) => m !== null);
+    let completed = 0;
+    let nextRequired = null;
+    for (const m of machines) {
+      if (this.isMachineComplete(m)) {
+        completed += 1;
+      } else if (!nextRequired) {
+        nextRequired = m;
+      }
+    }
+    return {
+      completed,
+      total: machines.length,
+      solved: machines.length > 0 && completed >= machines.length,
+      nextRequired,
+      machines,
+    };
+  }
+
+  getActiveSequencePuzzle() {
+    if (!this.sequencePuzzles || this.sequencePuzzles.length === 0) {
+      return null;
+    }
+    return this.sequencePuzzles.find((p) => !p.solved) || this.sequencePuzzles[this.sequencePuzzles.length - 1];
+  }
+
+  /** Records immediate feedback for correct or wrong-order puzzle actions. */
+  recordPuzzleFeedback(machine, isCorrect, message) {
+    if (!machine || !machine.puzzleId) {
+      return null;
+    }
+    const puzzle = this.sequencePuzzles.find((p) => p.id === machine.puzzleId);
+    if (!puzzle) {
+      return null;
+    }
+    if (isCorrect) {
+      puzzle.correctFlash = 1.0;
+      const prog = this.getPuzzleProgress(puzzle);
+      puzzle.solved = prog.solved;
+      puzzle.lastFeedback = message || (prog.solved ? "VAULT SEALED!" : `KEY ${prog.completed}/${prog.total} ENGAGED!`);
+      puzzle.feedbackTimer = prog.solved ? 3.2 : 2.2;
+    } else {
+      puzzle.errorFlash = 1.0;
+      puzzle.lastFeedback = message || "WRONG ORDER!";
+      puzzle.feedbackTimer = 2.4;
+    }
+    return puzzle;
   }
 
   isMachineUnlockedInSequence(machine) {
@@ -1755,9 +1854,20 @@ class LevelRuntime {
       }
     }
 
-    // Advance tutorial completion banner countdown
+    // Advance tutorial completion banner countdown & sequence puzzle animations
     if (this.tutorial.completed && this.tutorial.doneTimer > 0) {
       this.tutorial.doneTimer = Math.max(0, this.tutorial.doneTimer - dt);
+    }
+    for (const puzzle of this.sequencePuzzles) {
+      if (puzzle.correctFlash > 0) {
+        puzzle.correctFlash = Math.max(0, puzzle.correctFlash - dt * 1.9);
+      }
+      if (puzzle.errorFlash > 0) {
+        puzzle.errorFlash = Math.max(0, puzzle.errorFlash - dt * 2.1);
+      }
+      if (puzzle.feedbackTimer > 0) {
+        puzzle.feedbackTimer = Math.max(0, puzzle.feedbackTimer - dt);
+      }
     }
 
     // Animate collectible relief valves, bleed stations & briefing fade timer
@@ -3348,15 +3458,20 @@ const WorldRenderer = {
         ctx.fillText(pin.locked ? "✓" : String(pin.step), pin.radius - 2, -pin.radius + 7.5);
       }
 
-      // Pin ID & controlling machine link label
+      // Pin ID, controlling machine link & optional sequence puzzle key badge
       ctx.fillStyle = pin.locked ? CONFIG.COLORS.emerald : chColor;
       ctx.font = "700 10px Segoe UI, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(pin.locked ? `${pin.id} LOCKED` : `${pin.id}`, 0, pin.radius + 17);
       if (pin.machineId && !pin.locked) {
-        ctx.fillStyle = "rgba(195, 212, 224, 0.8)";
+        ctx.fillStyle = "rgba(195, 212, 224, 0.85)";
         ctx.font = "600 9px Segoe UI, sans-serif";
-        ctx.fillText(`← ${pin.machineId}`, 0, pin.radius + 28);
+        const keyTag = pin.puzzleId ? `  [${pin.puzzleKeyIndex}/${pin.puzzleTotalKeys}]` : "";
+        ctx.fillText(`← ${pin.machineId}${keyTag}`, 0, pin.radius + 28);
+      } else if (pin.locked && pin.puzzleId) {
+        ctx.fillStyle = CONFIG.COLORS.emerald;
+        ctx.font = "700 8.5px Segoe UI, sans-serif";
+        ctx.fillText(`KEY ${pin.puzzleKeyIndex}/${pin.puzzleTotalKeys} ✓`, 0, pin.radius + 28);
       }
 
       ctx.restore();
@@ -4113,6 +4228,88 @@ const HUDRenderer = {
         ctx.font = "700 8px Segoe UI, sans-serif";
         ctx.fillText(status, cx + 25, cy + 21.5);
       }
+
+      // Compact multi-solenoid Pin Lock Puzzle card right beneath sequence strip
+      const puzzle = level.getActiveSequencePuzzle();
+      if (puzzle) {
+        const prog = level.getPuzzleProgress(puzzle);
+        const shakeX = puzzle.errorFlash > 0.1 ? Math.sin(worldTime * 55) * puzzle.errorFlash * 5 : 0;
+        const pCardW = Math.min(372, Math.max(300, stripW * 0.78));
+        const pCardH = 54;
+        const pCardX = CONFIG.WIDTH - 24 - pCardW + shakeX;
+        const pCardY = stripY + 52;
+
+        ctx.save();
+        ctx.fillStyle = prog.solved
+          ? "rgba(14, 48, 36, 0.92)"
+          : puzzle.errorFlash > 0.1
+            ? "rgba(56, 20, 18, 0.92)"
+            : "rgba(10, 19, 27, 0.88)";
+        ctx.strokeStyle = prog.solved
+          ? CONFIG.COLORS.emerald
+          : puzzle.errorFlash > 0.1
+            ? CONFIG.COLORS.hazard
+            : puzzle.correctFlash > 0.1
+              ? "#72ffcb"
+              : "rgba(217, 154, 78, 0.5)";
+        ctx.lineWidth = puzzle.errorFlash > 0.1 || puzzle.correctFlash > 0.1 ? 2.2 : 1.3;
+        ctx.beginPath();
+        ctx.roundRect(pCardX, pCardY, pCardW, pCardH, 7);
+        ctx.fill();
+        ctx.stroke();
+
+        // Title + tumbler completion counter
+        ctx.textAlign = "left";
+        ctx.fillStyle = prog.solved ? CONFIG.COLORS.emerald : CONFIG.COLORS.brassLight;
+        ctx.font = "800 9.5px Segoe UI, sans-serif";
+        ctx.fillText(`${puzzle.id}: ${puzzle.name.toUpperCase()}`, pCardX + 12, pCardY + 15);
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = prog.solved ? CONFIG.COLORS.emerald : CONFIG.COLORS.text;
+        ctx.font = "800 9.5px Consolas, monospace";
+        ctx.fillText(`${prog.completed}/${prog.total} KEYS`, pCardX + pCardW - 12, pCardY + 15);
+
+        // Individual glowing tumbler lock slots
+        const tGap = 8;
+        const tW = 54;
+        const tH = 14;
+        const tStartX = pCardX + 12;
+        const tY = pCardY + 21;
+        for (let i = 0; i < prog.machines.length; i += 1) {
+          const km = prog.machines[i];
+          const unlocked = level.isMachineComplete(km);
+          const isNextKey = prog.nextRequired && prog.nextRequired.id === km.id;
+          const tx = tStartX + i * (tW + tGap);
+          ctx.fillStyle = unlocked ? "rgba(62, 240, 168, 0.25)" : "#15212b";
+          ctx.strokeStyle = unlocked ? CONFIG.COLORS.emerald : isNextKey ? km.color : "rgba(130, 150, 165, 0.35)";
+          ctx.lineWidth = unlocked || isNextKey ? 1.5 : 1;
+          ctx.beginPath();
+          ctx.roundRect(tx, tY, tW, tH, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = unlocked ? CONFIG.COLORS.emerald : isNextKey ? km.color : "#7e93a2";
+          ctx.font = "800 8px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(unlocked ? `✓ ${km.id.slice(-2)}` : `K${i + 1}:${km.id.slice(-2)}`, tx + tW / 2, tY + 9.8);
+        }
+
+        // Clear instruction or immediate feedback message
+        ctx.textAlign = "left";
+        const showFeedback = puzzle.feedbackTimer > 0 && puzzle.lastFeedback;
+        ctx.fillStyle = showFeedback
+          ? puzzle.errorFlash > 0.1
+            ? "#ff9b85"
+            : CONFIG.COLORS.emerald
+          : "#a9bfce";
+        ctx.font = showFeedback ? "800 9px Segoe UI, sans-serif" : "600 9px Segoe UI, sans-serif";
+        ctx.fillText(
+          showFeedback ? puzzle.lastFeedback : puzzle.instruction,
+          pCardX + 12,
+          pCardY + 47
+        );
+        ctx.restore();
+      }
     }
 
     // 5. Central Geothermal Pressure Gauge (SAFE / WARNING / CRITICAL)
@@ -4561,6 +4758,18 @@ class GeyserSolenoidGame {
       const sealedCount = this.level.machines.filter((m) => m.complete).length;
       this.pressure.setSealedCount(sealedCount);
       this.pressure.adjust(CONFIG.PRESSURE.LOCK_BONUS_RELIEF, `${pin.id} SEALED`);
+
+      // Trigger multi-solenoid sequence puzzle progress & completion bonus
+      if (sourceMachine && sourceMachine.puzzleId) {
+        const puzzle = this.level.recordPuzzleFeedback(sourceMachine, true);
+        if (puzzle && puzzle.solved) {
+          this.pressure.adjust(puzzle.rewardRelief || -8, `${puzzle.id} SEALED`);
+          this.pulseSystem.addText(pin.x, pin.y - 58, `${puzzle.id} SEALED! (${puzzle.rewardRelief || -8} PSI)`, CONFIG.COLORS.emerald);
+        } else if (puzzle) {
+          const prog = this.level.getPuzzleProgress(puzzle);
+          this.pulseSystem.addText(pin.x, pin.y - 56, `KEY ${prog.completed}/${prog.total}!`, sourceMachine.color);
+        }
+      }
       this.pulseSystem.lastResultLabel = isSweet ? "PERFECT LOCK!" : "PIN LOCKED!";
       this.pulseSystem.lastResultColor = CONFIG.COLORS.emerald;
       this.pulseSystem.addWave(pin.x, pin.y, 108, CONFIG.COLORS.emerald);
@@ -4633,21 +4842,23 @@ class GeyserSolenoidGame {
 
     // 1. Primary interaction: activating an interactive solenoid machine
     if (targetMachine) {
-      // Enforce required activation sequence with clear friendly feedback
+      // Enforce required activation sequence with clear friendly feedback + puzzle shake
       if (!this.level.isMachineUnlockedInSequence(targetMachine)) {
         const nextMachine = this.level.getNextSequenceMachine();
         targetMachine.missFlash = 1;
         const msg = nextMachine
-          ? `ACTIVATE ${nextMachine.id} FIRST (#${nextMachine.step})`
+          ? `WRONG ORDER! DO ${nextMachine.id} FIRST (#${nextMachine.step})`
           : "SEQUENCE LOCKED";
+        this.level.recordPuzzleFeedback(targetMachine, false, msg);
+        this.pressure.adjust(6, "WRONG ORDER");
         this.pulseSystem.lastResultLabel = msg;
-        this.pulseSystem.lastResultColor = CONFIG.COLORS.hazardWarn;
-        this.pulseSystem.addWave(targetMachine.x, targetMachine.coilY, 78, CONFIG.COLORS.hazardWarn);
+        this.pulseSystem.lastResultColor = CONFIG.COLORS.hazard;
+        this.pulseSystem.addWave(targetMachine.x, targetMachine.coilY, 78, CONFIG.COLORS.hazard);
         this.pulseSystem.addText(
           targetMachine.x,
           targetMachine.y - 78,
-          msg,
-          CONFIG.COLORS.hazardWarn
+          `${msg} (+6 PSI)`,
+          CONFIG.COLORS.hazard
         );
         return;
       }
