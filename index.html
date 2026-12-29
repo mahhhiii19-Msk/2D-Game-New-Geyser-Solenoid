@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Geyser Solenoid</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="page-shell" aria-label="Geyser Solenoid Game">
+    <div id="game-stage" class="game-stage">
+      <!-- Fixed logical 1280x720 canvas, responsively scaled by CSS -->
+      <canvas
+        id="gameCanvas"
+        width="1280"
+        height="720"
+        tabindex="0"
+        aria-label="Geyser Solenoid playable canvas"
+      ></canvas>
+
+      <!-- Active gameplay utility controls (top-right corner reserved in HUD) -->
+      <div id="hudControls" class="hud-controls is-hidden" aria-label="Game controls">
+        <button id="btnPause" type="button" class="btn btn-hud" title="Pause (P or Esc)">
+          Pause
+        </button>
+        <button id="btnRestartTop" type="button" class="btn btn-hud" title="Restart Level (R)">
+          Restart
+        </button>
+      </div>
+
+      <!-- START State Overlay -->
+      <section id="overlayStart" class="overlay" aria-labelledby="startTitle">
+        <div class="panel">
+          <p class="eyebrow">GEOTHERMAL PRECISION PLATFORMER</p>
+          <h1 id="startTitle" class="title">Geyser Solenoid</h1>
+          <p class="subtitle">
+            Ride pressurized steam vents, dodge venting hazards, and lock every
+            solenoid pin using well-timed pressure pulses.
+          </p>
+
+          <div class="controls-grid" aria-label="Controls reference">
+            <div class="control-chip">
+              <span class="key-badge">A / D</span> or <span class="key-badge">&larr; / &rarr;</span>
+              <span class="control-label">Move</span>
+            </div>
+            <div class="control-chip">
+              <span class="key-badge">W</span> / <span class="key-badge">&uarr;</span> / <span class="key-badge">Space</span>
+              <span class="control-label">Jump</span>
+            </div>
+            <div class="control-chip">
+              <span class="key-badge">E</span> / <span class="key-badge">F</span> / <span class="key-badge">Click</span>
+              <span class="control-label">Pressure Pulse</span>
+            </div>
+            <div class="control-chip">
+              <span class="key-badge">P</span> / <span class="key-badge">Esc</span>
+              <span class="control-label">Pause</span>
+            </div>
+          </div>
+
+          <div class="button-row">
+            <button id="btnStart" type="button" class="btn btn-primary">
+              Start Game
+            </button>
+          </div>
+          <p class="hint-text">2 playable levels &bull; Press Enter or click Start Game</p>
+        </div>
+      </section>
+
+      <!-- PAUSED State Overlay -->
+      <section id="overlayPaused" class="overlay is-hidden" aria-labelledby="pausedTitle">
+        <div class="panel panel-compact">
+          <p class="eyebrow">SYSTEM ON STANDBY</p>
+          <h2 id="pausedTitle" class="title-sm">Paused</h2>
+          <p class="subtitle">Press <strong>P</strong> or <strong>Esc</strong> to return to the chamber.</p>
+          <div class="button-row">
+            <button id="btnResume" type="button" class="btn btn-primary">
+              Resume
+            </button>
+            <button id="btnRestartPaused" type="button" class="btn btn-secondary">
+              Restart Level
+            </button>
+            <button id="btnMenuFromPause" type="button" class="btn btn-ghost">
+              Main Menu
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- WIN State Overlay -->
+      <section id="overlayWin" class="overlay is-hidden" aria-labelledby="winTitle">
+        <div class="panel panel-compact">
+          <p class="eyebrow eyebrow-win">ALL VALVES SEALED</p>
+          <h2 id="winTitle" class="title-sm">Manifold Stabilized</h2>
+          <p id="winStats" class="stats-line"></p>
+          <div class="button-row">
+            <button id="btnPlayAgain" type="button" class="btn btn-primary">
+              Play Again
+            </button>
+            <button id="btnMenuFromWin" type="button" class="btn btn-ghost">
+              Main Menu
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- GAME_OVER State Overlay -->
+      <section id="overlayGameOver" class="overlay is-hidden" aria-labelledby="gameOverTitle">
+        <div class="panel panel-compact">
+          <p class="eyebrow eyebrow-danger">INTEGRITY DEPLETED</p>
+          <h2 id="gameOverTitle" class="title-sm">System Overload</h2>
+          <p id="gameOverStats" class="stats-line"></p>
+          <div class="button-row">
+            <button id="btnRetry" type="button" class="btn btn-primary">
+              Retry Level
+            </button>
+            <button id="btnMenuFromOver" type="button" class="btn btn-ghost">
+              Main Menu
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="game.js"></script>
+</body>
+</html>
