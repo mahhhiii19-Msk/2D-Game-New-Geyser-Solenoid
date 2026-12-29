@@ -54,8 +54,12 @@ const CONFIG = Object.freeze({
 
   PULSE: {
     COOLDOWN: 0.34,
-    SWEET_PROGRESS: 100, // Locks a pin in one timed hit
-    OUTER_PROGRESS: 50,  // Two outer-band hits lock a pin
+    SWEET_PROGRESS: 100, // Locks linked pin(s) in one timed hit
+    OUTER_PROGRESS: 50,  // Two outer-band hits lock linked pin(s)
+    MACHINE_RANGE_PLAYER: 122,
+    MACHINE_RANGE_MOUSE_ORIGIN: 290,
+    MACHINE_MOUSE_HIT_RADIUS: 68,
+    TUTORIAL_DONE_DISPLAY: 2.8,
   },
 
   LEVEL_TRANSITION_DELAY: 1.5,
@@ -173,14 +177,15 @@ const GAME_STATES = Object.freeze({
      - platforms: Array<{ x, y, w, h, isFloor? }>
      - geysers: Array<{ x, y, w, h, boost, steamHeight }>
      - hazards: Array<{ x, y, w, h, jetHeight, offTime, warnTime, activeTime, phase }>
+     - machines: Array<{ id, label, x, y, pinIds, isTutorial?, timing? }>
      - pins: Array<{ id, x, y }>
    ------------------------------------------------------------------------- */
 const LEVEL_DATA = Object.freeze([
   {
     id: 1,
     name: "Intake Valve",
-    subtitle: "Learn geyser lifts and lock all 3 solenoid pins.",
-    spawn: { x: 86, y: CONFIG.FLOOR_Y - CONFIG.PLAYER.HEIGHT },
+    subtitle: "Learn solenoid rhythm locks, then seal all 3 magnetic pins.",
+    spawn: { x: 64, y: CONFIG.FLOOR_Y - CONFIG.PLAYER.HEIGHT },
     timing: {
       needleSpeed: 0.72, // Cycles across bar per second
       sweetWidth: 0.18,  // Fraction of full bar (0..1)
@@ -221,16 +226,43 @@ const LEVEL_DATA = Object.freeze([
         phase: 2.2,
       },
     ],
+    machines: [
+      {
+        id: "SOL-T1",
+        label: "Tutorial Coil",
+        x: 152,
+        y: CONFIG.FLOOR_Y,
+        pinIds: ["PIN-A1"],
+        isTutorial: true,
+        timing: { needleSpeed: 0.62, sweetWidth: 0.22, outerWidth: 0.44, phase: 0.15 },
+      },
+      {
+        id: "SOL-A1",
+        label: "Intake Coil",
+        x: 512,
+        y: 400,
+        pinIds: ["PIN-A2"],
+        timing: { needleSpeed: 0.72, sweetWidth: 0.18, outerWidth: 0.38, phase: 0.45 },
+      },
+      {
+        id: "SOL-A2",
+        label: "Upper Valve",
+        x: 948,
+        y: 330,
+        pinIds: ["PIN-A3"],
+        timing: { needleSpeed: 0.78, sweetWidth: 0.17, outerWidth: 0.36, phase: 0.72 },
+      },
+    ],
     pins: [
       { id: "PIN-A1", x: 300, y: 446 },
-      { id: "PIN-A2", x: 585, y: 356 },
-      { id: "PIN-A3", x: 1020, y: 286 },
+      { id: "PIN-A2", x: 618, y: 356 },
+      { id: "PIN-A3", x: 1068, y: 286 },
     ],
   },
   {
     id: 2,
     name: "Core Manifold",
-    subtitle: "Tighter pulse timing and 4 manifold pins under heavy steam.",
+    subtitle: "Tighter pulse timing and a dual-pin manifold solenoid.",
     spawn: { x: 74, y: CONFIG.FLOOR_Y - CONFIG.PLAYER.HEIGHT },
     timing: {
       needleSpeed: 0.96,
@@ -297,10 +329,36 @@ const LEVEL_DATA = Object.freeze([
         phase: 0.9,
       },
     ],
+    machines: [
+      {
+        id: "SOL-B1",
+        label: "West Coil",
+        x: 120,
+        y: 285,
+        pinIds: ["PIN-B1"],
+        timing: { needleSpeed: 0.88, sweetWidth: 0.16, outerWidth: 0.34, phase: 0.1 },
+      },
+      {
+        id: "SOL-B2",
+        label: "Apex Coil",
+        x: 618,
+        y: 220,
+        pinIds: ["PIN-B2"],
+        timing: { needleSpeed: 0.96, sweetWidth: 0.14, outerWidth: 0.31, phase: 0.5 },
+      },
+      {
+        id: "SOL-B3",
+        label: "Dual Manifold",
+        x: 998,
+        y: 320,
+        pinIds: ["PIN-B3", "PIN-B4"],
+        timing: { needleSpeed: 1.04, sweetWidth: 0.14, outerWidth: 0.3, phase: 0.8 },
+      },
+    ],
     pins: [
-      { id: "PIN-B1", x: 175, y: 241 },
-      { id: "PIN-B2", x: 680, y: 176 },
-      { id: "PIN-B3", x: 1055, y: 276 },
+      { id: "PIN-B1", x: 215, y: 241 },
+      { id: "PIN-B2", x: 722, y: 176 },
+      { id: "PIN-B3", x: 1098, y: 276 },
       { id: "PIN-B4", x: 580, y: CONFIG.FLOOR_Y - 44 },
     ],
   },
@@ -1160,8 +1218,48 @@ class LevelRuntime {
       progress: 0, // 0..100
       locked: false,
       lockFlash: 0,
+      boltSlide: 0, // Animated magnetic bolt closure 0..1
       pulsePhase: Math.random() * Math.PI * 2,
+      machineId: null,
     }));
+
+    // Build interactive solenoid machines and link them to their magnetic pins
+    const pinById = new Map(this.pins.map((pin) => [pin.id, pin]));
+    this.machines = (levelDef.machines || []).map((m) => {
+      const timing = m.timing || levelDef.timing;
+      for (const pinId of m.pinIds) {
+        const pin = pinById.get(pinId);
+        if (pin) {
+          pin.machineId = m.id;
+        }
+      }
+      return {
+        ...m,
+        w: 58,
+        h: 62,
+        coilY: m.y - 48, // Center of top coil / rhythm dome
+        timing,
+        needlePos: timing.phase !== undefined ? clamp(timing.phase, 0, 1) : 0.15,
+        needleDir: 1,
+        activationFlash: 0,
+        missFlash: 0,
+        complete: false,
+        pulsePhase: Math.random() * Math.PI * 2,
+      };
+    });
+
+    // Traveling glowing pulse packets sent from a solenoid machine to its linked pin(s)
+    this.cablePulses = [];
+
+    // Tutorial state (active only when a level contains an isTutorial machine)
+    this.tutorial = {
+      active: this.machines.some((m) => m.isTutorial),
+      step: "approach", // "approach" | "timing" | "done"
+      reachedMachine: false,
+      hadMiss: false,
+      doneTimer: 0,
+      completed: false,
+    };
   }
 
   get totalPins() {
@@ -1174,6 +1272,44 @@ class LevelRuntime {
 
   allPinsLocked() {
     return this.lockedPinsCount >= this.totalPins;
+  }
+
+  getPinById(pinId) {
+    return this.pins.find((pin) => pin.id === pinId) || null;
+  }
+
+  getLinkedPins(machine) {
+    return machine.pinIds
+      .map((id) => this.getPinById(id))
+      .filter((pin) => pin !== null);
+  }
+
+  isMachineComplete(machine) {
+    const linked = this.getLinkedPins(machine);
+    return linked.length > 0 && linked.every((pin) => pin.locked);
+  }
+
+  getMachineTimingQuality(machine) {
+    const distFromCenter = Math.abs(machine.needlePos - 0.5);
+    if (distFromCenter <= machine.timing.sweetWidth / 2) {
+      return "sweet";
+    }
+    if (distFromCenter <= machine.timing.outerWidth / 2) {
+      return "outer";
+    }
+    return "miss";
+  }
+
+  /** Spawns a visible energy pulse packet traveling along the cable to a pin. */
+  emitCablePulse(machine, pin, color, onArrive) {
+    this.cablePulses.push({
+      machine,
+      pin,
+      color,
+      t: 0,
+      duration: 0.28,
+      onArrive,
+    });
   }
 
   getHazardHitbox(hazard) {
@@ -1233,12 +1369,56 @@ class LevelRuntime {
       }
     }
 
-    // Animate solenoid pins
+    // Update interactive solenoid machines & rhythmic pulse oscillators
+    for (const m of this.machines) {
+      m.pulsePhase += dt * 4.2;
+      m.complete = this.isMachineComplete(m);
+      if (m.activationFlash > 0) {
+        m.activationFlash = Math.max(0, m.activationFlash - dt * 2.2);
+      }
+      if (m.missFlash > 0) {
+        m.missFlash = Math.max(0, m.missFlash - dt * 2.4);
+      }
+      if (!m.complete) {
+        m.needlePos += m.needleDir * m.timing.needleSpeed * dt;
+        if (m.needlePos >= 1) {
+          m.needlePos = 1;
+          m.needleDir = -1;
+        } else if (m.needlePos <= 0) {
+          m.needlePos = 0;
+          m.needleDir = 1;
+        }
+      } else {
+        // Lock completed coil gently in center
+        m.needlePos += (0.5 - m.needlePos) * Math.min(1, dt * 8);
+      }
+    }
+
+    // Advance traveling cable energy packets
+    for (let i = this.cablePulses.length - 1; i >= 0; i -= 1) {
+      const cp = this.cablePulses[i];
+      cp.t += dt / cp.duration;
+      if (cp.t >= 1) {
+        this.cablePulses.splice(i, 1);
+        if (typeof cp.onArrive === "function") {
+          cp.onArrive();
+        }
+      }
+    }
+
+    // Advance tutorial completion banner countdown
+    if (this.tutorial.completed && this.tutorial.doneTimer > 0) {
+      this.tutorial.doneTimer = Math.max(0, this.tutorial.doneTimer - dt);
+    }
+
+    // Animate magnetic solenoid pins
     for (const pin of this.pins) {
       pin.pulsePhase += dt * 3.4;
       if (pin.lockFlash > 0) {
         pin.lockFlash = Math.max(0, pin.lockFlash - dt * 2.2);
       }
+      const targetSlide = pin.progress / 100;
+      pin.boltSlide += (targetSlide - pin.boltSlide) * Math.min(1, dt * 10);
     }
   }
 }
@@ -1421,6 +1601,36 @@ class ParticleSystem {
 /* -------------------------------------------------------------------------
    10. WorldRenderer & HUDRenderer
    ------------------------------------------------------------------------- */
+/**
+ * Finds the nearest unlocked solenoid machine reachable by the player or hovered by mouse.
+ */
+function findTargetMachine(player, level, mouse) {
+  let best = null;
+  let bestDist = Infinity;
+
+  for (const m of level.machines) {
+    if (m.complete) {
+      continue;
+    }
+    const anchorY = m.y - m.h * 0.5;
+    const playerDist = distance(player.centerX, player.centerY, m.x, anchorY);
+    const withinPlayer = playerDist <= CONFIG.PULSE.MACHINE_RANGE_PLAYER;
+    const withinMouse =
+      mouse.inside &&
+      playerDist <= CONFIG.PULSE.MACHINE_RANGE_MOUSE_ORIGIN &&
+      distance(mouse.x, mouse.y, m.x, anchorY) <= CONFIG.PULSE.MACHINE_MOUSE_HIT_RADIUS;
+
+    if ((withinPlayer || withinMouse) && playerDist < bestDist) {
+      bestDist = playerDist;
+      best = m;
+    }
+  }
+  return best;
+}
+
+/**
+ * Finds the nearest unlocked magnetic pin lock reachable directly by player or mouse.
+ */
 function findTargetPin(player, level, mouse) {
   let bestPin = null;
   let bestDist = Infinity;
@@ -1442,6 +1652,29 @@ function findTargetPin(player, level, mouse) {
     }
   }
   return bestPin;
+}
+
+/** Returns a smooth cubic bezier point between a solenoid machine and a linked magnetic pin. */
+function sampleCablePoint(machine, pin, t) {
+  const x0 = machine.x;
+  const y0 = machine.coilY;
+  const x3 = pin.x;
+  const y3 = pin.y;
+  const midX = (x0 + x3) * 0.5;
+  const arch = Math.min(72, Math.abs(x3 - x0) * 0.22 + 28);
+  const cx1 = midX;
+  const cy1 = y0 - arch;
+  const cx2 = midX;
+  const cy2 = y3 + (y3 < y0 ? arch * 0.35 : -arch * 0.5);
+  const u = 1 - t;
+  return {
+    x: u * u * u * x0 + 3 * u * u * t * cx1 + 3 * u * t * t * cx2 + t * t * t * x3,
+    y: u * u * u * y0 + 3 * u * u * t * cy1 + 3 * u * t * t * cy2 + t * t * t * y3,
+    cx1,
+    cy1,
+    cx2,
+    cy2,
+  };
 }
 
 const WorldRenderer = {
@@ -2128,6 +2361,252 @@ const WorldRenderer = {
     }
   },
 
+  /** Draws physical brass/magnetic conduit cables linking machines to magnetic pins. */
+  drawMachineCables(ctx, level, targetMachine, time) {
+    for (const machine of level.machines) {
+      const linkedPins = level.getLinkedPins(machine);
+      const isHighlighted = targetMachine === machine;
+
+      for (const pin of linkedPins) {
+        const sample = sampleCablePoint(machine, pin, 0.5);
+
+        // Dark outer conduit jacket
+        ctx.save();
+        ctx.strokeStyle = pin.locked ? "#1d4f40" : "#2e261f";
+        ctx.lineWidth = 8;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(machine.x, machine.coilY);
+        ctx.bezierCurveTo(sample.cx1, sample.cy1, sample.cx2, sample.cy2, pin.x, pin.y);
+        ctx.stroke();
+
+        // Inner copper / energized core line
+        const pulseGlow = 0.45 + 0.35 * Math.sin(time * 6 + machine.pulsePhase);
+        ctx.strokeStyle = pin.locked
+          ? CONFIG.COLORS.emerald
+          : isHighlighted
+            ? CONFIG.COLORS.cyan
+            : `rgba(217, 154, 78, ${pulseGlow.toFixed(3)})`;
+        ctx.lineWidth = pin.locked || isHighlighted ? 3.2 : 2.2;
+        if (!pin.locked) {
+          ctx.setLineDash([10, 8]);
+          ctx.lineDashOffset = -time * (isHighlighted ? 52 : 28);
+        }
+        ctx.beginPath();
+        ctx.moveTo(machine.x, machine.coilY);
+        ctx.bezierCurveTo(sample.cx1, sample.cy1, sample.cx2, sample.cy2, pin.x, pin.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
+
+    // Draw traveling high-energy pulse packets sent along the cables
+    for (const cp of level.cablePulses) {
+      const pt = sampleCablePoint(cp.machine, cp.pin, clamp(cp.t, 0, 1));
+      ctx.save();
+      ctx.fillStyle = cp.color;
+      ctx.shadowColor = cp.color;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  },
+
+  /** Draws interactive solenoid machines with rhythmic coils and activation indicators. */
+  drawSolenoidMachines(ctx, level, targetMachine, time) {
+    for (const m of level.machines) {
+      const isTargeted = targetMachine === m;
+      const quality = level.getMachineTimingQuality(m);
+      const isSweet = quality === "sweet";
+      const isOuter = quality === "outer";
+      const pulseWave = Math.sin(m.pulsePhase) * 0.5 + 0.5;
+      const linkedCount = m.pinIds.length;
+
+      ctx.save();
+      ctx.translate(m.x, m.y);
+
+      // Gentle ground beacon halo underneath interactive machine
+      if (!m.complete) {
+        const auraColor = isTargeted
+          ? isSweet
+            ? "rgba(62, 240, 168, 0.28)"
+            : "rgba(92, 225, 255, 0.24)"
+          : "rgba(217, 154, 78, 0.14)";
+        ctx.fillStyle = auraColor;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 38 + (isTargeted ? pulseWave * 8 : 0), 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Tutorial guiding bounce arrow when player hasn't approached SOL-T1 yet
+      if (m.isTutorial && !m.complete && !isTargeted && level.tutorial.step === "approach") {
+        const arrowY = -104 + Math.sin(time * 6) * 7;
+        ctx.fillStyle = CONFIG.COLORS.cyan;
+        ctx.beginPath();
+        ctx.moveTo(0, arrowY + 14);
+        ctx.lineTo(-10, arrowY);
+        ctx.lineTo(10, arrowY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.font = "800 11px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#e8faff";
+        ctx.fillText("START HERE", 0, arrowY - 7);
+      }
+
+      // Outer dashed activation ring when in keyboard/mouse range
+      if (isTargeted && !m.complete) {
+        ctx.strokeStyle = isSweet ? CONFIG.COLORS.emerald : CONFIG.COLORS.cyan;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.arc(0, -34, 46 + pulseWave * 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Heavy bolted pedestal base sitting flush on platform/floor
+      ctx.fillStyle = "#1f2b36";
+      ctx.strokeStyle = m.complete ? CONFIG.COLORS.emerald : CONFIG.COLORS.brass;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-29, -14, 58, 14, [4, 4, 0, 0]);
+      ctx.fill();
+      ctx.stroke();
+
+      // Anchor bolts
+      ctx.fillStyle = "#c9d6e0";
+      ctx.fillRect(-23, -10, 5, 5);
+      ctx.fillRect(18, -10, 5, 5);
+
+      // Vertical brass housing frame
+      ctx.fillStyle = "#2b3742";
+      ctx.strokeStyle = m.complete ? CONFIG.COLORS.emerald : "#b98445";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-22, -52, 44, 38, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glass solenoid pressure cylinder with glowing rhythmic energy fill
+      ctx.fillStyle = "#101c24";
+      ctx.beginPath();
+      ctx.roundRect(-13, -48, 26, 30, 4);
+      ctx.fill();
+
+      const fillHeight = m.complete ? 28 : Math.max(4, Math.round(m.needlePos * 26));
+      const fillColor = m.complete
+        ? CONFIG.COLORS.emerald
+        : m.missFlash > 0.1
+          ? CONFIG.COLORS.hazard
+          : isSweet
+            ? CONFIG.COLORS.emerald
+            : isOuter
+              ? CONFIG.COLORS.brassLight
+              : CONFIG.COLORS.cyan;
+      ctx.fillStyle = fillColor;
+      ctx.beginPath();
+      ctx.roundRect(-11, -18 - fillHeight, 22, fillHeight, 3);
+      ctx.fill();
+
+      // Copper solenoid induction coil rings wrapping the cylinder
+      ctx.strokeStyle = m.activationFlash > 0.1 ? "#ffffff" : CONFIG.COLORS.brassLight;
+      ctx.lineWidth = 2.6;
+      for (const cy of [-24, -33, -42]) {
+        ctx.beginPath();
+        ctx.moveTo(-16, cy);
+        ctx.lineTo(16, cy);
+        ctx.stroke();
+      }
+
+      // Top coil dome & rhythmic status beacon
+      ctx.fillStyle = m.complete ? "#174235" : "#3b2c1d";
+      ctx.strokeStyle = m.complete ? CONFIG.COLORS.emerald : CONFIG.COLORS.brassLight;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-18, -60, 36, 12, [6, 6, 2, 2]);
+      ctx.fill();
+      ctx.stroke();
+
+      // Status lamp glow on dome
+      const lampColor = m.complete
+        ? CONFIG.COLORS.emerald
+        : m.missFlash > 0.1
+          ? CONFIG.COLORS.hazard
+          : isSweet
+            ? CONFIG.COLORS.emerald
+            : isOuter
+              ? CONFIG.COLORS.brassLight
+              : "#4ea8bd";
+      ctx.fillStyle = lampColor;
+      ctx.beginPath();
+      ctx.arc(0, -54, 4.5 + m.activationFlash * 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Diegetic mini horizontal rhythm gauge right above active machine
+      if (!m.complete && (isTargeted || m.isTutorial)) {
+        const gw = 66;
+        const gh = 8;
+        const gx = -gw / 2;
+        const gy = -78;
+        ctx.fillStyle = "rgba(10, 18, 25, 0.9)";
+        ctx.strokeStyle = "rgba(217, 154, 78, 0.65)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(gx, gy, gw, gh, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Outer amber & sweet green timing bands
+        const outerW = gw * m.timing.outerWidth;
+        const sweetW = gw * m.timing.sweetWidth;
+        ctx.fillStyle = "rgba(217, 154, 78, 0.55)";
+        ctx.fillRect((gw - outerW) / 2 + gx, gy + 1.5, outerW, gh - 3);
+        ctx.fillStyle = "rgba(62, 240, 168, 0.92)";
+        ctx.fillRect((gw - sweetW) / 2 + gx, gy + 1.5, sweetW, gh - 3);
+
+        // Synced oscillating needle
+        const nx = gx + m.needlePos * gw;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(nx - 1.5, gy - 2, 3, gh + 4);
+
+        // Clear activation prompt pill
+        const promptText = isSweet ? "HIT! [E / CLICK]" : "PULSE [E / CLICK]";
+        ctx.fillStyle = isSweet ? "rgba(18, 56, 42, 0.94)" : "rgba(13, 25, 34, 0.92)";
+        ctx.strokeStyle = isSweet ? CONFIG.COLORS.emerald : CONFIG.COLORS.cyan;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(-52, gy - 24, 104, 18, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = isSweet ? "#b9ffe0" : "#e3f9ff";
+        ctx.font = "800 10px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(promptText, 0, gy - 11.5);
+      }
+
+      // Machine ID & status badge below base
+      ctx.textAlign = "center";
+      ctx.fillStyle = m.complete ? CONFIG.COLORS.emerald : CONFIG.COLORS.brassLight;
+      ctx.font = "800 10px Segoe UI, sans-serif";
+      const badge = m.complete
+        ? `${m.id} SEALED`
+        : linkedCount > 1
+          ? `${m.id} (${linkedCount} PINS)`
+          : m.id;
+      ctx.fillText(badge, 0, 12);
+
+      ctx.restore();
+    }
+  },
+
   drawPins(ctx, pins, targetPin) {
     for (const pin of pins) {
       const isTargeted = targetPin === pin;
@@ -2136,7 +2615,7 @@ const WorldRenderer = {
       ctx.save();
       ctx.translate(pin.x, pin.y);
 
-      // Reachable lock ring prompt
+      // Reachable lock ring prompt (when player targets pin directly)
       if (isTargeted && !pin.locked) {
         ctx.strokeStyle = "rgba(92, 225, 255, 0.85)";
         ctx.lineWidth = 2.5;
@@ -2147,12 +2626,12 @@ const WorldRenderer = {
         ctx.setLineDash([]);
 
         ctx.fillStyle = "#dff8ff";
-        ctx.font = "700 12px Segoe UI, sans-serif";
+        ctx.font = "700 11px Segoe UI, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("PULSE [E / CLICK]", 0, -44);
+        ctx.fillText("LOCK [E / CLICK]", 0, -40);
       }
 
-      // Progress ring around pin
+      // Outer progress ring around magnetic lock
       ctx.strokeStyle = "rgba(158, 179, 194, 0.25)";
       ctx.lineWidth = 5;
       ctx.beginPath();
@@ -2168,8 +2647,8 @@ const WorldRenderer = {
         ctx.stroke();
       }
 
-      // Solenoid coil housing
-      ctx.fillStyle = pin.locked ? "#163f33" : "#2e241b";
+      // Magnetic housing body
+      ctx.fillStyle = pin.locked ? "#143d32" : "#2c221a";
       ctx.strokeStyle = pin.locked ? CONFIG.COLORS.emerald : CONFIG.COLORS.brass;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -2177,24 +2656,107 @@ const WorldRenderer = {
       ctx.fill();
       ctx.stroke();
 
-      // Inner bolt core
+      // Flanking magnet pole jaws (north/south arcs)
+      ctx.fillStyle = pin.locked ? CONFIG.COLORS.emerald : "#6a8396";
+      ctx.fillRect(-16, -7, 6, 14);
+      ctx.fillRect(10, -7, 6, 14);
+
+      // Sliding magnetic locking bolt driven by progress (0..1)
+      const boltY = -10 + pin.boltSlide * 10;
       ctx.fillStyle = pin.locked
         ? CONFIG.COLORS.emerald
         : pin.progress >= 50
           ? CONFIG.COLORS.brassLight
           : "#8f6537";
+      ctx.strokeStyle = pin.locked ? "#d6ffec" : "#f4c47d";
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(0, 0, 8 + pin.lockFlash * 5, 0, Math.PI * 2);
+      ctx.roundRect(-6, boltY - 5, 12, 16 + pin.lockFlash * 2, 3);
       ctx.fill();
+      ctx.stroke();
 
-      // Pin ID label
+      // Pin ID / LOCKED status label
       ctx.fillStyle = pin.locked ? CONFIG.COLORS.emerald : CONFIG.COLORS.textMuted;
-      ctx.font = "600 11px Segoe UI, sans-serif";
+      ctx.font = "700 11px Segoe UI, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(pin.locked ? "LOCKED" : pin.id, 0, pin.radius + 19);
 
       ctx.restore();
     }
+  },
+
+  /** Compact step-by-step tutorial panel teaching solenoid interaction on Level 1. */
+  drawTutorialCard(ctx, level, time) {
+    const tut = level.tutorial;
+    if (!tut.active) {
+      return;
+    }
+    if (tut.completed && tut.doneTimer <= 0) {
+      return;
+    }
+
+    const cardX = 32;
+    const cardY = 88;
+    const cardW = 354;
+    const cardH = tut.completed ? 66 : 92;
+
+    ctx.save();
+    ctx.fillStyle = tut.completed ? "rgba(14, 44, 34, 0.92)" : "rgba(11, 22, 31, 0.9)";
+    ctx.strokeStyle = tut.completed ? CONFIG.COLORS.emerald : CONFIG.COLORS.cyan;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    if (tut.completed) {
+      ctx.fillStyle = CONFIG.COLORS.emerald;
+      ctx.font = "800 12px Segoe UI, sans-serif";
+      ctx.fillText("TUTORIAL COMPLETE  ✓", cardX + 16, cardY + 26);
+      ctx.fillStyle = "#dcffef";
+      ctx.font = "600 12px Segoe UI, sans-serif";
+      ctx.fillText("Pin sealed! Activate SOL-A1 and SOL-A2 next.", cardX + 16, cardY + 48);
+      ctx.restore();
+      return;
+    }
+
+    ctx.fillStyle = CONFIG.COLORS.cyan;
+    ctx.font = "800 11px Segoe UI, sans-serif";
+    ctx.fillText("TUTORIAL PUZZLE — SOLENOID SYNC", cardX + 16, cardY + 22);
+
+    const step1Done = tut.reachedMachine;
+    const step2Active = step1Done;
+
+    ctx.font = "600 12px Segoe UI, sans-serif";
+    ctx.fillStyle = step1Done ? CONFIG.COLORS.emerald : CONFIG.COLORS.text;
+    ctx.fillText(
+      `${step1Done ? "✓" : "1."} Approach SOL-T1 on the left floor`,
+      cardX + 16,
+      cardY + 44
+    );
+
+    const blink = 0.8 + 0.2 * Math.sin(time * 5);
+    ctx.fillStyle = step2Active
+      ? `rgba(244, 196, 125, ${blink.toFixed(3)})`
+      : CONFIG.COLORS.textMuted;
+    ctx.fillText(
+      "2. Press [E] or Click when the needle hits GREEN",
+      cardX + 16,
+      cardY + 64
+    );
+
+    ctx.fillStyle = tut.hadMiss ? CONFIG.COLORS.hazardWarn : CONFIG.COLORS.textMuted;
+    ctx.font = "600 11px Segoe UI, sans-serif";
+    ctx.fillText(
+      tut.hadMiss
+        ? "Tip: Watch the glowing coil ring or bottom bar!"
+        : "GREEN = 100% Instant Lock   AMBER = 50% Charge",
+      cardX + 16,
+      cardY + 82
+    );
+
+    ctx.restore();
   },
 
   drawPulseEffects(ctx, pulseSystem) {
@@ -2293,7 +2855,7 @@ const WorldRenderer = {
 
 const HUDRenderer = {
   /** Draws reserved HUD areas for Pin Lock Progress, Integrity, Level, and Pressure Pulse Timing. */
-  draw(ctx, level, player, pulseSystem, elapsedTime, showActiveDetails) {
+  draw(ctx, level, player, pulseSystem, elapsedTime, showActiveDetails, activeMachine) {
     // 1. Top-left HUD area: PIN LOCK PROGRESS
     this._drawPanel(ctx, 24, 12, 330, 54);
     ctx.textAlign = "left";
@@ -2384,10 +2946,17 @@ const HUDRenderer = {
     const panelY = CONFIG.HEIGHT - panelH - 18;
     this._drawPanel(ctx, panelX, panelY, panelW, panelH);
 
+    // Synchronize the HUD gauge directly with the active solenoid machine's rhythm
+    const hudTiming = activeMachine ? activeMachine.timing : pulseSystem.timing;
+    const hudNeedle = activeMachine ? activeMachine.needlePos : pulseSystem.needlePos;
+    const headerLabel = activeMachine
+      ? `PRESSURE PULSE TIMING  •  ${activeMachine.id} → ${activeMachine.pinIds.join(" + ")}`
+      : "PRESSURE PULSE TIMING";
+
     ctx.textAlign = "left";
-    ctx.fillStyle = CONFIG.COLORS.brassLight;
+    ctx.fillStyle = activeMachine ? CONFIG.COLORS.cyan : CONFIG.COLORS.brassLight;
     ctx.font = "700 12px Segoe UI, sans-serif";
-    ctx.fillText("PRESSURE PULSE TIMING", panelX + 20, panelY + 24);
+    ctx.fillText(headerLabel, panelX + 20, panelY + 24);
 
     ctx.textAlign = "right";
     ctx.fillStyle = pulseSystem.lastResultColor;
@@ -2409,12 +2978,12 @@ const HUDRenderer = {
     ctx.stroke();
 
     // Outer valid band (50% lock)
-    const outerW = trackW * pulseSystem.timing.outerWidth;
+    const outerW = trackW * hudTiming.outerWidth;
     ctx.fillStyle = "rgba(217, 154, 78, 0.38)";
     ctx.fillRect(trackX + (trackW - outerW) / 2, trackY + 2, outerW, trackH - 4);
 
     // Sweet spot zone (100% lock)
-    const sweetW = trackW * pulseSystem.timing.sweetWidth;
+    const sweetW = trackW * hudTiming.sweetWidth;
     ctx.fillStyle = "rgba(62, 240, 168, 0.65)";
     ctx.fillRect(trackX + (trackW - sweetW) / 2, trackY + 2, sweetW, trackH - 4);
 
@@ -2427,7 +2996,7 @@ const HUDRenderer = {
     ctx.stroke();
 
     // Moving needle indicator
-    const needleX = trackX + pulseSystem.needlePos * trackW;
+    const needleX = trackX + hudNeedle * trackW;
     ctx.fillStyle = "#ffffff";
     ctx.shadowColor = CONFIG.COLORS.cyan;
     ctx.shadowBlur = 10;
@@ -2630,6 +3199,44 @@ class GeyserSolenoidGame {
     }
   }
 
+  applyPinLockProgress(pin, gain, isSweet, sourceMachine) {
+    if (!pin || pin.locked) {
+      return;
+    }
+
+    pin.progress = Math.min(100, pin.progress + gain);
+    pin.lockFlash = 1;
+
+    if (pin.progress >= 100) {
+      pin.locked = true;
+      this.totalPinsLocked += 1;
+      if (isSweet) {
+        this.perfectLocks += 1;
+      }
+      this.pulseSystem.lastResultLabel = isSweet ? "PERFECT LOCK!" : "PIN LOCKED!";
+      this.pulseSystem.lastResultColor = CONFIG.COLORS.emerald;
+      this.pulseSystem.addWave(pin.x, pin.y, 108, CONFIG.COLORS.emerald);
+      this.pulseSystem.addText(pin.x, pin.y - 34, "LOCKED!", CONFIG.COLORS.emerald);
+      this.particles.spawnBurst(pin.x, pin.y, 20, CONFIG.COLORS.emerald, 220);
+
+      if (sourceMachine && sourceMachine.isTutorial && !this.level.tutorial.completed) {
+        this.level.tutorial.completed = true;
+        this.level.tutorial.step = "done";
+        this.level.tutorial.doneTimer = CONFIG.PULSE.TUTORIAL_DONE_DISPLAY;
+      }
+
+      if (this.level.allPinsLocked()) {
+        this.handleLevelComplete();
+      }
+    } else {
+      this.pulseSystem.lastResultLabel = "PARTIAL LOCK (50%)";
+      this.pulseSystem.lastResultColor = CONFIG.COLORS.brassLight;
+      this.pulseSystem.addWave(pin.x, pin.y, 82, CONFIG.COLORS.brassLight);
+      this.pulseSystem.addText(pin.x, pin.y - 34, "+50% LOCK", CONFIG.COLORS.brassLight);
+      this.particles.spawnBurst(pin.x, pin.y, 12, CONFIG.COLORS.brassLight, 160);
+    }
+  }
+
   handlePulseInput(source) {
     if (!this.state.is(GAME_STATES.PLAYING) || this.transitionTimer > 0) {
       return;
@@ -2638,12 +3245,71 @@ class GeyserSolenoidGame {
       return;
     }
 
-    const timingQuality = this.pulseSystem.evaluateTiming();
+    const targetMachine = findTargetMachine(this.player, this.level, this.input.mouse);
+    const targetPin = findTargetPin(this.player, this.level, this.input.mouse);
+
+    // Sync timing evaluation with the targeted solenoid machine when present
+    const timingQuality = targetMachine
+      ? this.level.getMachineTimingQuality(targetMachine)
+      : this.pulseSystem.evaluateTiming();
+
     this.pulseSystem.cooldown = CONFIG.PULSE.COOLDOWN;
-    this.pulseSystem.feedbackTimer = 0.85;
+    this.pulseSystem.feedbackTimer = 0.9;
     this.player.pulseGlow = 1;
 
-    const targetPin = findTargetPin(this.player, this.level, this.input.mouse);
+    // 1. Primary interaction: activating an interactive solenoid machine
+    if (targetMachine) {
+      if (timingQuality === "miss") {
+        targetMachine.missFlash = 1;
+        if (targetMachine.isTutorial) {
+          this.level.tutorial.hadMiss = true;
+        }
+        this.pulseSystem.lastResultLabel = "TIMING MISS";
+        this.pulseSystem.lastResultColor = CONFIG.COLORS.hazard;
+        this.pulseSystem.addWave(targetMachine.x, targetMachine.coilY, 92, CONFIG.COLORS.hazard);
+        this.pulseSystem.addText(
+          targetMachine.x,
+          targetMachine.y - 76,
+          "TIMING MISS",
+          CONFIG.COLORS.hazard
+        );
+        this.particles.spawnBurst(
+          targetMachine.x,
+          targetMachine.coilY,
+          10,
+          CONFIG.COLORS.hazard,
+          120
+        );
+        return;
+      }
+
+      const isSweet = timingQuality === "sweet";
+      const gain = isSweet ? CONFIG.PULSE.SWEET_PROGRESS : CONFIG.PULSE.OUTER_PROGRESS;
+      const pulseColor = isSweet ? CONFIG.COLORS.emerald : CONFIG.COLORS.brassLight;
+      targetMachine.activationFlash = 1;
+
+      this.pulseSystem.addWave(targetMachine.x, targetMachine.coilY, 128, pulseColor);
+      this.pulseSystem.addText(
+        targetMachine.x,
+        targetMachine.y - 82,
+        isSweet ? "SYNC PERFECT!" : "PULSE SENT!",
+        pulseColor
+      );
+      this.particles.spawnBurst(targetMachine.x, targetMachine.coilY, 16, pulseColor, 185);
+      this.pulseSystem.lastResultLabel = isSweet ? "MACHINE SYNCED!" : "PARTIAL SURGE (50%)";
+      this.pulseSystem.lastResultColor = pulseColor;
+
+      // Launch energy pulses along every cable to this machine's linked magnetic pin(s)
+      const linkedPins = this.level.getLinkedPins(targetMachine).filter((p) => !p.locked);
+      for (const pin of linkedPins) {
+        this.level.emitCablePulse(targetMachine, pin, pulseColor, () => {
+          this.applyPinLockProgress(pin, gain, isSweet, targetMachine);
+        });
+      }
+      return;
+    }
+
+    // 2. Fallback direct magnetic pin pulse (if player stands right next to a pin)
     const waveOriginX =
       source === "mouse" && targetPin && this.input.mouse.inside
         ? targetPin.x
@@ -2672,42 +3338,21 @@ class GeyserSolenoidGame {
     this.pulseSystem.addWave(waveOriginX, waveOriginY, 120, pulseColor);
 
     if (!targetPin) {
-      this.pulseSystem.lastResultLabel = isSweet ? "GOOD PULSE (NO PIN)" : "PULSE (NO PIN)";
+      this.pulseSystem.lastResultLabel = isSweet ? "GOOD PULSE (NO MACHINE)" : "PULSE (NO MACHINE)";
       this.pulseSystem.lastResultColor = pulseColor;
       this.pulseSystem.addText(
         this.player.centerX,
         this.player.y - 12,
-        "NO PIN IN RANGE",
+        "APPROACH SOLENOID",
         CONFIG.COLORS.textMuted
       );
       return;
     }
 
-    // Apply lock progress to the targeted solenoid pin
     const gain = isSweet ? CONFIG.PULSE.SWEET_PROGRESS : CONFIG.PULSE.OUTER_PROGRESS;
-    targetPin.progress = Math.min(100, targetPin.progress + gain);
-    targetPin.lockFlash = 1;
-
-    if (targetPin.progress >= 100) {
-      targetPin.locked = true;
-      this.totalPinsLocked += 1;
-      if (isSweet) {
-        this.perfectLocks += 1;
-      }
-      this.pulseSystem.lastResultLabel = isSweet ? "PERFECT LOCK!" : "PIN LOCKED!";
-      this.pulseSystem.lastResultColor = CONFIG.COLORS.emerald;
-      this.pulseSystem.addText(targetPin.x, targetPin.y - 34, "LOCKED!", CONFIG.COLORS.emerald);
-      this.particles.spawnBurst(targetPin.x, targetPin.y, 20, CONFIG.COLORS.emerald, 220);
-
-      if (this.level.allPinsLocked()) {
-        this.handleLevelComplete();
-      }
-    } else {
-      this.pulseSystem.lastResultLabel = "PARTIAL LOCK (50%)";
-      this.pulseSystem.lastResultColor = CONFIG.COLORS.brassLight;
-      this.pulseSystem.addText(targetPin.x, targetPin.y - 34, "+50% LOCK", CONFIG.COLORS.brassLight);
-      this.particles.spawnBurst(targetPin.x, targetPin.y, 12, CONFIG.COLORS.brassLight, 160);
-    }
+    const linkedMachine =
+      this.level.machines.find((m) => m.id === targetPin.machineId) || null;
+    this.applyPinLockProgress(targetPin, gain, isSweet, linkedMachine);
   }
 
   handleLevelComplete() {
@@ -2762,7 +3407,20 @@ class GeyserSolenoidGame {
     }
 
     this.player.update(dt, this.input, this.level.platforms, this.particles);
-    this.player.nearPin = Boolean(findTargetPin(this.player, this.level, this.input.mouse));
+    const activeMachine = findTargetMachine(this.player, this.level, this.input.mouse);
+    const activePin = findTargetPin(this.player, this.level, this.input.mouse);
+    this.player.nearPin = Boolean(activeMachine || activePin);
+
+    // Advance tutorial guidance once the player approaches the tutorial solenoid
+    if (
+      this.level.tutorial.active &&
+      !this.level.tutorial.completed &&
+      activeMachine &&
+      activeMachine.isTutorial
+    ) {
+      this.level.tutorial.reachedMachine = true;
+      this.level.tutorial.step = "timing";
+    }
 
     // Check geyser lift pads
     for (const geyser of this.level.geysers) {
@@ -2833,15 +3491,24 @@ class GeyserSolenoidGame {
     WorldRenderer.drawHazards(ctx, this.level.hazards, env.theme, this.worldTime);
 
     const activePlay = this.state.is(GAME_STATES.PLAYING);
-    const targetPin = activePlay
+    const targetMachine = activePlay
+      ? findTargetMachine(this.player, this.level, this.input.mouse)
+      : null;
+    const targetPin = activePlay && !targetMachine
       ? findTargetPin(this.player, this.level, this.input.mouse)
       : null;
 
+    WorldRenderer.drawMachineCables(ctx, this.level, targetMachine, this.worldTime);
+    WorldRenderer.drawSolenoidMachines(ctx, this.level, targetMachine, this.worldTime);
     WorldRenderer.drawPins(ctx, this.level.pins, targetPin);
     this.particles.draw(ctx);
     this.player.draw(ctx);
     WorldRenderer.drawPulseEffects(ctx, this.pulseSystem);
     WorldRenderer.drawMouseReticle(ctx, this.player, this.input.mouse, activePlay);
+
+    if (activePlay) {
+      WorldRenderer.drawTutorialCard(ctx, this.level, this.worldTime);
+    }
 
     HUDRenderer.draw(
       ctx,
@@ -2849,7 +3516,8 @@ class GeyserSolenoidGame {
       this.player,
       this.pulseSystem,
       this.runTime,
-      activePlay
+      activePlay,
+      targetMachine
     );
 
     if (this.transitionTimer > 0 && this.levelIndex < LEVEL_DATA.length - 1) {
