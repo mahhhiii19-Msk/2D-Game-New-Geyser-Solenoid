@@ -257,6 +257,21 @@ const LEVEL_DATA = Object.freeze([
         activeTime: 1.35,
         phase: 2.2,
       },
+      {
+        x: 845,
+        y: CONFIG.FLOOR_Y - 16,
+        w: 68,
+        h: 16,
+        jetHeight: 190,
+        offTime: 2.4,
+        warnTime: 1.25,
+        activeTime: 1.5,
+        phase: 0.9,
+        blocksRoute: true,
+      },
+    ],
+    safeZones: [
+      { id: "SAFE-A1", x: 792, y: CONFIG.FLOOR_Y, w: 48, label: "WAIT" },
     ],
     bleedStations: [
       { id: "BLEED-1", x: 375, y: CONFIG.FLOOR_Y },
@@ -435,6 +450,22 @@ const LEVEL_DATA = Object.freeze([
         activeTime: 1.4,
         phase: 2.0,
       },
+      {
+        x: 1090,
+        y: CONFIG.FLOOR_Y - 16,
+        w: 72,
+        h: 16,
+        jetHeight: 205,
+        offTime: 2.3,
+        warnTime: 1.2,
+        activeTime: 1.55,
+        phase: 1.1,
+        blocksRoute: true,
+      },
+    ],
+    safeZones: [
+      { id: "SAFE-B1", x: 1030, y: CONFIG.FLOOR_Y, w: 54, label: "WAIT" },
+      { id: "SAFE-B2", x: 1168, y: CONFIG.FLOOR_Y, w: 46, label: "WAIT" },
     ],
     reliefValves: [
       { id: "VALVE-1", x: 195, y: 434 },
@@ -1437,6 +1468,7 @@ class LevelRuntime {
       clock: h.phase || 0,
       state: "off", // "off" | "warn" | "active"
     }));
+    this.safeZones = (levelDef.safeZones || []).map((sz) => ({ ...sz }));
     this.pins = levelDef.pins.map((pin) => ({
       ...pin,
       radius: 22,
@@ -3246,6 +3278,29 @@ const WorldRenderer = {
     }
   },
 
+  /** Draws marked Safe Waiting Areas beside route-blocking steam eruptions. */
+  drawSafeZones(ctx, safeZones, time) {
+    for (const sz of safeZones) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * 3.5);
+      ctx.save();
+      ctx.fillStyle = `rgba(62, 240, 168, ${(0.12 + pulse * 0.08).toFixed(3)})`;
+      ctx.fillRect(sz.x, sz.y - 6, sz.w, 6);
+
+      ctx.strokeStyle = "rgba(62, 240, 168, 0.72)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sz.x, sz.y - 6);
+      ctx.lineTo(sz.x + sz.w, sz.y - 6);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(62, 240, 168, 0.9)";
+      ctx.font = "800 8.5px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(sz.label || "SAFE", sz.x + sz.w / 2, sz.y - 10);
+      ctx.restore();
+    }
+  },
+
   drawHazards(ctx, hazards, theme, time) {
     for (const h of hazards) {
       const centerX = h.x + h.w / 2;
@@ -3372,6 +3427,34 @@ const WorldRenderer = {
         ctx.beginPath();
         ctx.arc(centerX, h.y, 46, 0, Math.PI * 2);
         ctx.fill();
+
+        // Swirling eruption rings & ROUTE BLOCKED badge for route-blocking steam walls
+        if (h.blocksRoute) {
+          ctx.save();
+          for (let r = 0; r < 3; r += 1) {
+            const p = (time * 1.9 + r / 3) % 1;
+            const ry = h.y - 14 - p * (h.jetHeight - 24);
+            ctx.globalAlpha = (1 - p) * 0.65;
+            ctx.strokeStyle = "#ffd6a8";
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.ellipse(centerX, ry, (h.w - 16) * 0.48, 5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = "rgba(56, 18, 14, 0.92)";
+          ctx.strokeStyle = CONFIG.COLORS.hazard;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(centerX - 42, h.y - h.jetHeight + 6, 84, 16, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#ffb8a6";
+          ctx.font = "800 8.5px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("ROUTE BLOCKED", centerX, h.y - h.jetHeight + 17);
+          ctx.restore();
+        }
       }
     }
   },
@@ -5629,6 +5712,15 @@ class GeyserSolenoidGame {
       }
       const hitbox = this.level.getHazardHitbox(hazard);
       if (rectsOverlap(this.player, hitbox)) {
+        // Route-blocking eruptions push the player cleanly out horizontally without breaking collision
+        if (hazard.blocksRoute) {
+          const hazardCenter = hazard.x + hazard.w / 2;
+          if (this.player.centerX < hazardCenter) {
+            this.player.x = Math.max(CONFIG.WALL_LEFT, hitbox.x - this.player.w - 1);
+          } else {
+            this.player.x = Math.min(this.level.worldWidth - CONFIG.WALL_LEFT - this.player.w, hitbox.x + hitbox.w + 1);
+          }
+        }
         const tookDamage = this.player.applyDamage(
           CONFIG.PLAYER.HAZARD_DAMAGE,
           hazard.x + hazard.w / 2
@@ -5685,6 +5777,7 @@ class GeyserSolenoidGame {
     ctx.save();
     ctx.translate(-this.cameraX + shake.x, shake.y);
     WorldRenderer.drawPlatforms(ctx, this.level.platforms, env);
+    WorldRenderer.drawSafeZones(ctx, this.level.safeZones, this.worldTime);
     WorldRenderer.drawGeysers(ctx, this.level.geysers, env, this.worldTime);
     WorldRenderer.drawHazards(ctx, this.level.hazards, env.theme, this.worldTime);
     WorldRenderer.drawBleedStations(ctx, this.level.bleedStations, targetBleed, this.pressure, this.worldTime);
