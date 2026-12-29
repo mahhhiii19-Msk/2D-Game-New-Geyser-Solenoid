@@ -242,7 +242,7 @@ const LEVEL_DATA = Object.freeze([
         h: 16,
         jetHeight: 92,
         offTime: 2.1,
-        warnTime: 0.85,
+        warnTime: 1.2,
         activeTime: 1.35,
         phase: 0.2,
       },
@@ -253,7 +253,7 @@ const LEVEL_DATA = Object.freeze([
         h: 16,
         jetHeight: 92,
         offTime: 2.1,
-        warnTime: 0.85,
+        warnTime: 1.2,
         activeTime: 1.35,
         phase: 2.2,
       },
@@ -376,7 +376,7 @@ const LEVEL_DATA = Object.freeze([
         h: 16,
         jetHeight: 102,
         offTime: 1.7,
-        warnTime: 0.75,
+        warnTime: 1.15,
         activeTime: 1.4,
         phase: 0.0,
       },
@@ -387,7 +387,7 @@ const LEVEL_DATA = Object.freeze([
         h: 16,
         jetHeight: 102,
         offTime: 1.7,
-        warnTime: 0.75,
+        warnTime: 1.15,
         activeTime: 1.4,
         phase: 1.4,
       },
@@ -398,7 +398,7 @@ const LEVEL_DATA = Object.freeze([
         h: 16,
         jetHeight: 102,
         offTime: 1.7,
-        warnTime: 0.75,
+        warnTime: 1.15,
         activeTime: 1.4,
         phase: 2.5,
       },
@@ -409,7 +409,7 @@ const LEVEL_DATA = Object.freeze([
         h: 16,
         jetHeight: 82,
         offTime: 1.9,
-        warnTime: 0.75,
+        warnTime: 1.15,
         activeTime: 1.25,
         phase: 0.9,
       },
@@ -420,7 +420,7 @@ const LEVEL_DATA = Object.freeze([
         h: 16,
         jetHeight: 106,
         offTime: 1.6,
-        warnTime: 0.75,
+        warnTime: 1.15,
         activeTime: 1.4,
         phase: 0.6,
       },
@@ -431,7 +431,7 @@ const LEVEL_DATA = Object.freeze([
         h: 16,
         jetHeight: 106,
         offTime: 1.6,
-        warnTime: 0.75,
+        warnTime: 1.15,
         activeTime: 1.4,
         phase: 2.0,
       },
@@ -1792,10 +1792,29 @@ class LevelRuntime {
 
       if (hazard.clock < hazard.offTime) {
         hazard.state = "off";
+        hazard.warnRemaining = 0;
+        hazard.warnProgress = 0;
       } else if (hazard.clock < hazard.offTime + hazard.warnTime) {
         hazard.state = "warn";
+        hazard.warnRemaining = Math.max(0, hazard.offTime + hazard.warnTime - hazard.clock);
+        hazard.warnProgress = clamp(1 - hazard.warnRemaining / Math.max(0.01, hazard.warnTime), 0, 1);
+        // Emit rising amber pre-eruption steam wisps so players spot vents charging up
+        if (Math.random() < dt * (10 + hazard.warnProgress * 14)) {
+          particles.spawn({
+            x: hazard.x + 12 + Math.random() * (hazard.w - 24),
+            y: hazard.y,
+            vx: (Math.random() - 0.5) * 18,
+            vy: -65 - hazard.warnProgress * 55,
+            radius: 3.5 + Math.random() * 2.5,
+            life: 0.38,
+            color: "rgba(255, 195, 75, 0.68)",
+            grow: 5,
+          });
+        }
       } else {
         hazard.state = "active";
+        hazard.warnRemaining = 0;
+        hazard.warnProgress = 1;
         if (Math.random() < dt * 28) {
           particles.spawn({
             x: hazard.x + 10 + Math.random() * (hazard.w - 20),
@@ -3277,21 +3296,55 @@ const WorldRenderer = {
       // Telegraph warning shimmer before eruption
       if (h.state === "warn") {
         const blink = 0.3 + 0.25 * Math.sin(time * 26);
-        const warnGrad = ctx.createLinearGradient(0, h.y, 0, h.y - h.jetHeight * 0.55);
-        warnGrad.addColorStop(0, `rgba(255, 188, 66, ${blink.toFixed(3)})`);
+        const warnGrad = ctx.createLinearGradient(0, h.y, 0, h.y - h.jetHeight * 0.72);
+        const progress = h.warnProgress || 0;
+        const remain = h.warnRemaining !== undefined ? h.warnRemaining : 0;
+        const freq = 14 + progress * 24;
+        const blinkAmp = 0.35 + 0.35 * Math.sin(time * freq);
+        const tremorX = remain < 0.45 ? Math.sin(time * 65) * 1.6 : 0;
+
+        // Dashed danger-zone silhouette showing exact eruption reach
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 188, 66, ${(0.38 + progress * 0.42).toFixed(3)})`;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 5]);
+        ctx.strokeRect(h.x + 8 + tremorX, h.y - h.jetHeight, h.w - 16, h.jetHeight);
+        ctx.setLineDash([]);
+
+        warnGrad.addColorStop(0, `rgba(255, 188, 66, ${blinkAmp.toFixed(3)})`);
         warnGrad.addColorStop(1, "rgba(255, 188, 66, 0)");
         ctx.fillStyle = warnGrad;
-        ctx.fillRect(h.x + 6, h.y - h.jetHeight * 0.55, h.w - 12, h.jetHeight * 0.55);
+        ctx.fillRect(h.x + 8 + tremorX, h.y - h.jetHeight * 0.72, h.w - 16, h.jetHeight * 0.72);
 
-        // High-contrast warning pill
-        ctx.fillStyle = "rgba(38, 22, 14, 0.85)";
+        // Flashing hazard beacon lamp on vent center
+        ctx.fillStyle = blinkAmp > 0.5 ? "#ff5e3a" : "#ffbc42";
         ctx.beginPath();
-        ctx.roundRect(centerX - 26, h.y - 28, 52, 16, 4);
+        ctx.arc(centerX + tremorX, h.y + 4, 4.5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = CONFIG.COLORS.hazardWarn;
-        ctx.font = "800 10px Segoe UI, sans-serif";
+
+        // High-contrast countdown pill + shrinking bar
+        const pillW = 66;
+        const pillX = centerX - pillW / 2 + tremorX;
+        const pillY = h.y - 36;
+        ctx.fillStyle = "rgba(38, 22, 14, 0.92)";
+        ctx.strokeStyle = progress > 0.7 ? CONFIG.COLORS.hazard : CONFIG.COLORS.hazardWarn;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, 22, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = progress > 0.7 ? "#ff9b85" : CONFIG.COLORS.hazardWarn;
+        ctx.font = "800 9.5px Consolas, monospace";
         ctx.textAlign = "center";
-        ctx.fillText("STEAM", centerX, h.y - 16.5);
+        ctx.fillText(`ERUPT ${remain.toFixed(1)}s`, centerX + tremorX, pillY + 12.5);
+
+        // Shrinking countdown bar inside bottom of pill
+        ctx.fillStyle = "#2b1610";
+        ctx.fillRect(pillX + 5, pillY + 16, pillW - 10, 3);
+        ctx.fillStyle = progress > 0.7 ? CONFIG.COLORS.hazard : CONFIG.COLORS.hazardWarn;
+        ctx.fillRect(pillX + 5, pillY + 16, (pillW - 10) * (1 - progress), 3);
+        ctx.restore();
       }
 
       // Active roaring scalding steam jet matching exact hazard.jetHeight hitbox
