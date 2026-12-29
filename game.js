@@ -54,9 +54,9 @@ const CONFIG = Object.freeze({
   LEVEL_TRANSITION_DELAY: 1.5,
 
   COLORS: {
-    bgTop: "#101820",
+    bgTop: "#0b1c29",
     bgBottom: "#192632",
-    grid: "rgba(130, 165, 190, 0.06)",
+    grid: "rgba(130, 165, 190, 0.05)",
     pipe: "#5b4634",
     pipeHighlight: "#9a7048",
     platformBody: "#293845",
@@ -69,8 +69,83 @@ const CONFIG = Object.freeze({
     hazardWarn: "#ffbc42",
     text: "#eef4f7",
     textMuted: "#9eb3c2",
-    hudPanel: "rgba(11, 18, 25, 0.86)",
-    hudBorder: "rgba(217, 154, 78, 0.45)",
+    hudPanel: "rgba(11, 18, 25, 0.84)",
+    hudBorder: "rgba(217, 154, 78, 0.5)",
+  },
+});
+
+const ENVIRONMENT_THEMES = Object.freeze({
+  1: {
+    name: "Sulfur Twilight",
+    skyStops: [
+      [0.0, "#091722"],
+      [0.34, "#153242"],
+      [0.64, "#274a54"],
+      [0.86, "#6c5743"],
+      [1.0, "#b87f4a"],
+    ],
+    sun: { x: 860, y: 405, radius: 220, inner: "rgba(255, 212, 140, 0.34)", outer: "rgba(255, 164, 82, 0)" },
+    rayColor: "rgba(255, 224, 170, 0.055)",
+    cloudColor: "rgba(214, 232, 238, 0.14)",
+    farColor: "#243d4c",
+    farRim: "#6c8791",
+    midColor: "#1b2e3b",
+    midRim: "#967657",
+    nearColor: "#14222c",
+    nearRim: "#5c7582",
+    mistRgb: "194, 226, 232",
+    volcanoGlow: "rgba(255, 158, 72, 0.34)",
+    volcanoPlume: "rgba(220, 234, 238, 0.22)",
+    rockDark: "#1a2026",
+    rockMid: "#29323b",
+    rockLight: "#465661",
+    mineralVein: "#53dbe0",
+    floorTop: "#5a686e",
+    floorHighlight: "#86999e",
+    magmaRgb: "245, 138, 62",
+    moteColor: "#ffe2b0",
+    fumaroleRgb: "190, 232, 240",
+    frameRock: "#141b21",
+    frameHighlight: "#2f3d47",
+    lampGlow: "rgba(255, 198, 108, 0.48)",
+    sinterColor: "#5f8c94",
+    sinterLight: "#a7dce0",
+  },
+  2: {
+    name: "Magma Caldera",
+    skyStops: [
+      [0.0, "#100f20"],
+      [0.32, "#24192e"],
+      [0.62, "#492731"],
+      [0.85, "#8d3a28"],
+      [1.0, "#d4602e"],
+    ],
+    sun: { x: 390, y: 395, radius: 240, inner: "rgba(255, 140, 74, 0.36)", outer: "rgba(255, 86, 40, 0)" },
+    rayColor: "rgba(255, 162, 108, 0.05)",
+    cloudColor: "rgba(232, 190, 174, 0.12)",
+    farColor: "#2d2033",
+    farRim: "#8a483c",
+    midColor: "#211827",
+    midRim: "#b85835",
+    nearColor: "#17121d",
+    nearRim: "#7d4137",
+    mistRgb: "238, 178, 146",
+    volcanoGlow: "rgba(255, 92, 42, 0.5)",
+    volcanoPlume: "rgba(235, 192, 176, 0.2)",
+    rockDark: "#1c171b",
+    rockMid: "#2c2329",
+    rockLight: "#4c3b40",
+    mineralVein: "#ff8c44",
+    floorTop: "#574442",
+    floorHighlight: "#8a665a",
+    magmaRgb: "255, 92, 38",
+    moteColor: "#ffb068",
+    fumaroleRgb: "242, 188, 166",
+    frameRock: "#181317",
+    frameHighlight: "#382b30",
+    lampGlow: "rgba(255, 128, 72, 0.5)",
+    sinterColor: "#756d72",
+    sinterLight: "#b8cfd4",
   },
 });
 
@@ -643,11 +718,187 @@ class Player {
 }
 
 /* -------------------------------------------------------------------------
+   3b. Deterministic Environment Generator
+   Precomputes mountain silhouettes, volcanic rocks, fumaroles, fissures,
+   and drifting ambient motes once per level load so visuals never jitter.
+   ------------------------------------------------------------------------- */
+function createSeededRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+const EnvironmentBuilder = {
+  build(levelDef) {
+    const isLevel2 = levelDef.id === 2;
+    const rng = createSeededRandom(levelDef.id * 9176 + 1337);
+    const theme = ENVIRONMENT_THEMES[levelDef.id] || ENVIRONMENT_THEMES[1];
+
+    // Mountain ridge helper: returns polyline points across 0..WIDTH
+    const makeRidge = (baseY, minHeight, maxHeight, segments, jaggedness) => {
+      const points = [];
+      for (let i = 0; i <= segments; i += 1) {
+        const t = i / segments;
+        const x = t * CONFIG.WIDTH;
+        const wave =
+          Math.sin(t * Math.PI * (2.2 + (isLevel2 ? 0.5 : 0)) + levelDef.id * 1.4) * 0.4 +
+          Math.sin(t * Math.PI * 5.6 + levelDef.id * 0.7) * 0.35 +
+          (rng() - 0.5) * jaggedness;
+        const height = clamp(
+          minHeight + (maxHeight - minHeight) * (0.5 + wave * 0.65),
+          minHeight * 0.65,
+          maxHeight
+        );
+        points.push({ x, y: baseY - height });
+      }
+      return points;
+    };
+
+    const farMountains = makeRidge(CONFIG.FLOOR_Y, 175, 345, 22, 0.55);
+    const midMountains = makeRidge(CONFIG.FLOOR_Y, 110, 245, 18, 0.65);
+    const nearRidges = makeRidge(CONFIG.FLOOR_Y, 45, 130, 16, 0.75);
+
+    // Distant iconic smoking volcano cone
+    const volcano = {
+      x: isLevel2 ? 390 : 860,
+      baseY: CONFIG.FLOOR_Y - 110,
+      peakY: isLevel2 ? 158 : 178,
+      baseHalfW: isLevel2 ? 245 : 230,
+      craterHalfW: isLevel2 ? 42 : 34,
+    };
+
+    // High drifting cloud / vapor ribbons
+    const clouds = Array.from({ length: 6 }, (_, i) => ({
+      x: i * 240 + rng() * 90,
+      y: 96 + (i % 3) * 58 + rng() * 24,
+      w: 170 + rng() * 140,
+      h: 22 + rng() * 18,
+      speed: 8 + rng() * 11,
+    }));
+
+    // Subtle volcanic boulders tucked low behind the floor line (non-blocking)
+    const boulders = [];
+    for (let x = 52; x < CONFIG.WIDTH - 60; x += 68 + rng() * 72) {
+      const w = 36 + rng() * 54;
+      const h = 14 + rng() * 26;
+      const peakOffset = (rng() - 0.5) * w * 0.35;
+      boulders.push({
+        x,
+        w,
+        h,
+        peakOffset,
+        hasVein: rng() > 0.55,
+      });
+    }
+
+    // Background fumaroles (far-ground ambient steam wisps, distinct from hazards)
+    const fumaroles = isLevel2
+      ? [
+          { x: 210, scale: 0.9, phase: 0.4 },
+          { x: 525, scale: 0.75, phase: 1.8 },
+          { x: 805, scale: 1.0, phase: 3.1 },
+          { x: 1095, scale: 0.8, phase: 4.5 },
+        ]
+      : [
+          { x: 165, scale: 0.85, phase: 0.5 },
+          { x: 455, scale: 0.95, phase: 2.0 },
+          { x: 880, scale: 0.9, phase: 3.7 },
+        ];
+
+    // Subterranean magma cracks spanning beneath FLOOR_Y
+    const cracks = [];
+    for (let i = 0; i < (isLevel2 ? 12 : 9); i += 1) {
+      const startX = 60 + i * (1160 / (isLevel2 ? 12 : 9)) + (rng() - 0.5) * 48;
+      const segs = [{ x: startX, y: CONFIG.FLOOR_Y + 6 }];
+      let cx = startX;
+      let cy = CONFIG.FLOOR_Y + 6;
+      const count = 3 + Math.floor(rng() * 3);
+      for (let s = 0; s < count; s += 1) {
+        cx += (rng() - 0.5) * 44;
+        cy += 22 + rng() * 28;
+        segs.push({ x: cx, y: Math.min(CONFIG.HEIGHT - 6, cy) });
+      }
+      cracks.push({
+        segs,
+        phase: rng() * Math.PI * 2,
+        width: 1.5 + rng() * 1.8,
+      });
+    }
+
+    // Basalt column segments framing left and right edges (never inside play area)
+    const buildSideColumns = (isRight) => {
+      const cols = [];
+      let y = 0;
+      while (y < CONFIG.HEIGHT) {
+        const segH = 44 + rng() * 52;
+        const depth = 16 + rng() * 8;
+        cols.push({ y, h: segH, depth, shade: rng() });
+        y += segH;
+      }
+      return { isRight, cols };
+    };
+
+    // Precompute jagged volcanic stone undersides for each elevated platform
+    const platformRocks = levelDef.platforms.map((p) => {
+      if (p.isFloor) {
+        return null;
+      }
+      const underside = [];
+      const steps = Math.max(4, Math.round(p.w / 34));
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / steps;
+        const edgeFade = Math.sin(t * Math.PI); // Taper cleanly at left/right edges
+        const depth = 10 + edgeFade * (18 + rng() * 20);
+        underside.push({
+          dx: t * p.w,
+          dy: p.h + depth,
+        });
+      }
+      return {
+        underside,
+        veinX: p.w * (0.25 + rng() * 0.5),
+        veinDrop: 16 + rng() * 12,
+      };
+    });
+
+    // Subtle floating atmospheric dust / ember motes
+    const motes = Array.from({ length: 28 }, () => ({
+      x: CONFIG.WALL_LEFT + rng() * (CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT),
+      y: CONFIG.CEILING_Y + rng() * (CONFIG.FLOOR_Y - CONFIG.CEILING_Y),
+      vx: (rng() - 0.35) * 14,
+      vy: -10 - rng() * 20,
+      radius: 1.2 + rng() * 2.2,
+      alpha: 0.16 + rng() * 0.28,
+      phase: rng() * Math.PI * 2,
+    }));
+
+    return {
+      theme,
+      farMountains,
+      midMountains,
+      nearRidges,
+      volcano,
+      clouds,
+      boulders,
+      fumaroles,
+      cracks,
+      leftColumns: buildSideColumns(false),
+      rightColumns: buildSideColumns(true),
+      platformRocks,
+      motes,
+    };
+  },
+};
+
+/* -------------------------------------------------------------------------
    7. LevelRuntime — Instantiates Active Entities from LEVEL_DATA
    ------------------------------------------------------------------------- */
 class LevelRuntime {
   constructor(levelDef) {
     this.def = levelDef;
+    this.environment = EnvironmentBuilder.build(levelDef);
     this.platforms = levelDef.platforms.map((p) => ({ ...p }));
     this.geysers = levelDef.geysers.map((g) => ({
       ...g,
@@ -950,157 +1201,685 @@ function findTargetPin(player, level, mouse) {
 }
 
 const WorldRenderer = {
-  drawBackground(ctx, time) {
-    const grad = ctx.createLinearGradient(0, 0, 0, CONFIG.HEIGHT);
-    grad.addColorStop(0, CONFIG.COLORS.bgTop);
-    grad.addColorStop(1, CONFIG.COLORS.bgBottom);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+  /** Renders the full atmospheric geothermal backdrop, mountains, mist, and fumaroles. */
+  drawBackground(ctx, env, time) {
+    const theme = env.theme;
 
-    // Subtle structural blueprint grid
-    ctx.strokeStyle = CONFIG.COLORS.grid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = 64; x < CONFIG.WIDTH; x += 64) {
-      ctx.moveTo(x, CONFIG.CEILING_Y);
-      ctx.lineTo(x, CONFIG.FLOOR_Y);
+    // 1. Atmospheric sky gradient filling the entire canvas
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, CONFIG.FLOOR_Y);
+    for (const [stop, color] of theme.skyStops) {
+      skyGrad.addColorStop(stop, color);
     }
-    for (let y = CONFIG.CEILING_Y; y <= CONFIG.FLOOR_Y; y += 64) {
-      ctx.moveTo(CONFIG.WALL_LEFT, y);
-      ctx.lineTo(CONFIG.WALL_RIGHT, y);
-    }
-    ctx.stroke();
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.FLOOR_Y);
 
-    // Decorative background geothermal pipes
-    ctx.fillStyle = "rgba(91, 70, 52, 0.28)";
-    ctx.fillRect(145, CONFIG.CEILING_Y, 26, CONFIG.FLOOR_Y - CONFIG.CEILING_Y);
-    ctx.fillRect(765, CONFIG.CEILING_Y, 30, CONFIG.FLOOR_Y - CONFIG.CEILING_Y);
-    ctx.fillRect(1170, CONFIG.CEILING_Y, 24, CONFIG.FLOOR_Y - CONFIG.CEILING_Y);
-
-    // Subtle ambient pipe pressure pulse lines
-    const glowAlpha = 0.12 + 0.08 * Math.sin(time * 2.2);
-    ctx.strokeStyle = `rgba(92, 225, 255, ${glowAlpha.toFixed(3)})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(158, CONFIG.CEILING_Y);
-    ctx.lineTo(158, CONFIG.FLOOR_Y);
-    ctx.moveTo(780, CONFIG.CEILING_Y);
-    ctx.lineTo(780, CONFIG.FLOOR_Y);
-    ctx.stroke();
-
-    // Outer chamber frame walls & ceiling rail
-    ctx.fillStyle = "#121b23";
-    ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.CEILING_Y);
-    ctx.fillRect(0, 0, CONFIG.WALL_LEFT, CONFIG.HEIGHT);
-    ctx.fillRect(CONFIG.WALL_RIGHT, 0, CONFIG.WIDTH - CONFIG.WALL_RIGHT, CONFIG.HEIGHT);
-    ctx.fillRect(0, CONFIG.FLOOR_Y, CONFIG.WIDTH, CONFIG.HEIGHT - CONFIG.FLOOR_Y);
-
-    ctx.strokeStyle = "rgba(217, 154, 78, 0.32)";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(
-      CONFIG.WALL_LEFT,
-      CONFIG.CEILING_Y,
-      CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT,
-      CONFIG.FLOOR_Y - CONFIG.CEILING_Y
+    // 2. Warm geothermal horizon glow / hidden sun scatter
+    const sunGrad = ctx.createRadialGradient(
+      theme.sun.x,
+      theme.sun.y,
+      12,
+      theme.sun.x,
+      theme.sun.y,
+      theme.sun.radius
     );
+    sunGrad.addColorStop(0, theme.sun.inner);
+    sunGrad.addColorStop(1, theme.sun.outer);
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.FLOOR_Y);
+
+    // Subtle crepuscular light shafts slicing diagonally through vapor
+    ctx.save();
+    for (let i = 0; i < 4; i += 1) {
+      const sway = Math.sin(time * 0.25 + i * 1.3) * 24;
+      const baseX = 240 + i * 260 + sway;
+      ctx.fillStyle = theme.rayColor;
+      ctx.beginPath();
+      ctx.moveTo(baseX, 0);
+      ctx.lineTo(baseX + 86, 0);
+      ctx.lineTo(baseX - 90, CONFIG.FLOOR_Y);
+      ctx.lineTo(baseX - 195, CONFIG.FLOOR_Y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 3. Drifting vapor clouds across the upper sky
+    for (const cloud of env.clouds) {
+      const cx = ((cloud.x + time * cloud.speed) % (CONFIG.WIDTH + cloud.w * 2)) - cloud.w;
+      const grad = ctx.createRadialGradient(
+        cx,
+        cloud.y,
+        cloud.h * 0.15,
+        cx,
+        cloud.y,
+        cloud.w * 0.55
+      );
+      grad.addColorStop(0, theme.cloudColor);
+      grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(cx, cloud.y, cloud.w * 0.55, cloud.h, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 4. Far mountain range silhouette
+    this._drawMountainLayer(ctx, env.farMountains, theme.farColor, theme.farRim, 1.5);
+
+    // Atmospheric mist band between far range and volcano
+    this._drawMistBand(ctx, 320, 140, theme.mistRgb, 0.16);
+
+    // 5. Iconic distant volcano cone with crater glow and drifting plume
+    this._drawVolcano(ctx, env.volcano, theme, time);
+
+    // 6. Mid volcanic mountain range
+    this._drawMountainLayer(ctx, env.midMountains, theme.midColor, theme.midRim, 1.8);
+
+    // Mist band separating mid mountains from near ridges
+    this._drawMistBand(ctx, 415, 130, theme.mistRgb, 0.18);
+
+    // 7. Distant valley fumaroles (soft ambient vapor plumes behind platforms)
+    this._drawBackgroundFumaroles(ctx, env.fumaroles, theme, time);
+
+    // 8. Near volcanic ridge silhouette
+    this._drawMountainLayer(ctx, env.nearRidges, theme.nearColor, theme.nearRim, 1.5);
+
+    // Ground-hugging caldera mist for rich depth behind playable floor
+    this._drawMistBand(ctx, CONFIG.FLOOR_Y - 82, 92, theme.mistRgb, 0.22);
+
+    // 9. Low volcanic basalt boulder outcrops resting behind floor crust
+    this._drawFloorBoulders(ctx, env.boulders, theme);
+
+    // 10. Subtle distant geothermal station support pylons (low contrast)
+    this._drawDistantPipes(ctx, theme, time);
+
+    // 11. Subtle drifting atmospheric motes / warm embers
+    this._drawAmbientMotes(ctx, env.motes, theme, time);
   },
 
-  drawPlatforms(ctx, platforms) {
-    for (const p of platforms) {
-      ctx.fillStyle = CONFIG.COLORS.platformBody;
-      ctx.fillRect(p.x, p.y, p.w, p.h);
+  /** Draws foreground volcanic crust, side basalt walls, and subterranean magma veins. */
+  drawChamberFrame(ctx, env, time) {
+    const theme = env.theme;
 
-      // Top highlight edge
-      ctx.fillStyle = p.isFloor ? "#6b543b" : CONFIG.COLORS.platformTop;
-      ctx.fillRect(p.x, p.y, p.w, 5);
+    // Deep subterranean rock beneath FLOOR_Y (houses the bottom Timing HUD)
+    const earthGrad = ctx.createLinearGradient(0, CONFIG.FLOOR_Y, 0, CONFIG.HEIGHT);
+    earthGrad.addColorStop(0, theme.rockMid);
+    earthGrad.addColorStop(0.28, theme.rockDark);
+    earthGrad.addColorStop(1, "#0b0e12");
+    ctx.fillStyle = earthGrad;
+    ctx.fillRect(0, CONFIG.FLOOR_Y, CONFIG.WIDTH, CONFIG.HEIGHT - CONFIG.FLOOR_Y);
 
-      // Riveted outline
-      ctx.strokeStyle = p.isFloor ? "rgba(217, 154, 78, 0.5)" : "rgba(158, 179, 194, 0.4)";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(p.x, p.y, p.w, p.h);
+    // Glowing geothermal fissure cracks branching through the rock strata
+    ctx.save();
+    for (const crack of env.cracks) {
+      const pulse = 0.42 + 0.25 * Math.sin(time * 2.1 + crack.phase);
+      ctx.strokeStyle = `rgba(${theme.magmaRgb}, ${pulse.toFixed(3)})`;
+      ctx.lineWidth = crack.width + 2.2;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      crack.segs.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
 
-      if (!p.isFloor) {
-        ctx.fillStyle = "rgba(217, 154, 78, 0.55)";
+      ctx.strokeStyle = `rgba(255, 226, 175, ${(pulse * 0.6).toFixed(3)})`;
+      ctx.lineWidth = crack.width * 0.65;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Soft top rim atmospheric veil behind top HUD so text stays crisp
+    const topGrad = ctx.createLinearGradient(0, 0, 0, CONFIG.CEILING_Y);
+    topGrad.addColorStop(0, "rgba(7, 13, 19, 0.72)");
+    topGrad.addColorStop(0.75, "rgba(7, 13, 19, 0.34)");
+    topGrad.addColorStop(1, "rgba(7, 13, 19, 0)");
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.CEILING_Y);
+
+    // Thin riveted brass ceiling rail marking physical CEILING_Y
+    ctx.strokeStyle = "rgba(217, 154, 78, 0.26)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(CONFIG.WALL_LEFT, CONFIG.CEILING_Y);
+    ctx.lineTo(CONFIG.WALL_RIGHT, CONFIG.CEILING_Y);
+    ctx.stroke();
+
+    // Sculpted hexagonal basalt column walls along left (0..24) and right (1256..1280)
+    this._drawSideBasaltWall(ctx, env.leftColumns, theme);
+    this._drawSideBasaltWall(ctx, env.rightColumns, theme);
+
+    // Warm industrial lantern sconces mounted on the outer canyon walls
+    const lampYs = [195, 395];
+    for (const ly of lampYs) {
+      this._drawWallLantern(ctx, CONFIG.WALL_LEFT, ly, 1, theme, time);
+      this._drawWallLantern(ctx, CONFIG.WALL_RIGHT, ly, -1, theme, time);
+    }
+  },
+
+  _drawMountainLayer(ctx, points, fillColor, rimColor, rimWidth) {
+    ctx.beginPath();
+    ctx.moveTo(0, CONFIG.FLOOR_Y);
+    for (const pt of points) {
+      ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.lineTo(CONFIG.WIDTH, CONFIG.FLOOR_Y);
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+
+    // Subtle atmospheric rim highlight along ridge crest
+    ctx.strokeStyle = rimColor;
+    ctx.lineWidth = rimWidth;
+    ctx.globalAlpha = 0.42;
+    ctx.beginPath();
+    points.forEach((pt, idx) => {
+      if (idx === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  },
+
+  _drawVolcano(ctx, v, theme, time) {
+    // Rising volcanic crater steam plume
+    ctx.save();
+    for (let i = 0; i < 6; i += 1) {
+      const progress = ((time * 0.14 + i / 6) % 1);
+      const px = v.x + progress * 92 + Math.sin(time * 0.9 + i) * 14;
+      const py = v.peakY - 12 - progress * 145;
+      const rx = 28 + progress * 72;
+      const ry = 18 + progress * 34;
+      ctx.globalAlpha = (1 - progress) * 0.85;
+      ctx.fillStyle = theme.volcanoPlume;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx, ry, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Cone glow reflected into sky behind crater
+    const glowGrad = ctx.createRadialGradient(v.x, v.peakY, 8, v.x, v.peakY, 130);
+    glowGrad.addColorStop(0, theme.volcanoGlow);
+    glowGrad.addColorStop(1, "rgba(255, 100, 40, 0)");
+    ctx.fillStyle = glowGrad;
+    ctx.beginPath();
+    ctx.arc(v.x, v.peakY, 130, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Main volcanic cone body
+    const coneGrad = ctx.createLinearGradient(v.x, v.peakY, v.x, v.baseY + 120);
+    coneGrad.addColorStop(0, theme.midRim);
+    coneGrad.addColorStop(0.18, theme.farColor);
+    coneGrad.addColorStop(1, theme.nearColor);
+    ctx.fillStyle = coneGrad;
+    ctx.beginPath();
+    ctx.moveTo(v.x - v.baseHalfW, CONFIG.FLOOR_Y);
+    ctx.quadraticCurveTo(v.x - v.baseHalfW * 0.45, v.peakY + 110, v.x - v.craterHalfW, v.peakY);
+    ctx.lineTo(v.x - v.craterHalfW * 0.4, v.peakY + 10);
+    ctx.lineTo(v.x + v.craterHalfW * 0.35, v.peakY + 8);
+    ctx.lineTo(v.x + v.craterHalfW, v.peakY + 2);
+    ctx.quadraticCurveTo(v.x + v.baseHalfW * 0.45, v.peakY + 115, v.x + v.baseHalfW, CONFIG.FLOOR_Y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft crater rim highlight
+    ctx.strokeStyle = theme.volcanoGlow;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(v.x - v.craterHalfW, v.peakY);
+    ctx.lineTo(v.x + v.craterHalfW, v.peakY + 2);
+    ctx.stroke();
+  },
+
+  _drawMistBand(ctx, topY, height, rgb, maxAlpha) {
+    const grad = ctx.createLinearGradient(0, topY, 0, topY + height);
+    grad.addColorStop(0, `rgba(${rgb}, 0)`);
+    grad.addColorStop(0.5, `rgba(${rgb}, ${maxAlpha})`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, topY, CONFIG.WIDTH, height);
+  },
+
+  _drawBackgroundFumaroles(ctx, fumaroles, theme, time) {
+    ctx.save();
+    for (const f of fumaroles) {
+      // Distant soft rising vapor wisps
+      for (let i = 0; i < 4; i += 1) {
+        const p = (time * 0.32 + f.phase + i * 0.25) % 1;
+        const x = f.x + Math.sin(time * 1.1 + f.phase + i) * 14 * p;
+        const y = CONFIG.FLOOR_Y - 12 - p * 125 * f.scale;
+        const r = (10 + p * 28) * f.scale;
+        ctx.fillStyle = `rgba(${theme.fumaroleRgb}, ${((1 - p) * 0.16).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(p.x + 12, p.y + p.h / 2 + 2, 2.5, 0, Math.PI * 2);
-        ctx.arc(p.x + p.w - 12, p.y + p.h / 2 + 2, 2.5, 0, Math.PI * 2);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
+      }
+    }
+    ctx.restore();
+  },
+
+  _drawFloorBoulders(ctx, boulders, theme) {
+    for (const b of boulders) {
+      ctx.fillStyle = theme.rockDark;
+      ctx.beginPath();
+      ctx.moveTo(b.x, CONFIG.FLOOR_Y);
+      ctx.lineTo(b.x + b.w * 0.22, CONFIG.FLOOR_Y - b.h * 0.72);
+      ctx.lineTo(b.x + b.w * 0.5 + b.peakOffset, CONFIG.FLOOR_Y - b.h);
+      ctx.lineTo(b.x + b.w * 0.8, CONFIG.FLOOR_Y - b.h * 0.68);
+      ctx.lineTo(b.x + b.w, CONFIG.FLOOR_Y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle rim highlight along top ridge
+      ctx.strokeStyle = theme.rockLight;
+      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = 0.45;
+      ctx.beginPath();
+      ctx.moveTo(b.x + b.w * 0.22, CONFIG.FLOOR_Y - b.h * 0.72);
+      ctx.lineTo(b.x + b.w * 0.5 + b.peakOffset, CONFIG.FLOOR_Y - b.h);
+      ctx.lineTo(b.x + b.w * 0.8, CONFIG.FLOOR_Y - b.h * 0.68);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Occasional faint mineral vein glint
+      if (b.hasVein) {
+        ctx.strokeStyle = theme.mineralVein;
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(b.x + b.w * 0.48, CONFIG.FLOOR_Y - b.h * 0.6);
+        ctx.lineTo(b.x + b.w * 0.55, CONFIG.FLOOR_Y - 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
       }
     }
   },
 
-  drawGeysers(ctx, geysers, time) {
-    for (const g of geysers) {
-      // Soft vertical lift column indicator
-      const columnGrad = ctx.createLinearGradient(0, g.y, 0, g.y - g.steamHeight * 0.65);
-      const baseAlpha = 0.14 + g.activeFlash * 0.25 + Math.sin(time * 6) * 0.03;
-      columnGrad.addColorStop(0, `rgba(92, 225, 255, ${baseAlpha.toFixed(3)})`);
-      columnGrad.addColorStop(1, "rgba(92, 225, 255, 0)");
-      ctx.fillStyle = columnGrad;
-      ctx.fillRect(g.x + 6, g.y - g.steamHeight * 0.65, g.w - 12, g.steamHeight * 0.65);
+  _drawDistantPipes(ctx, theme, time) {
+    // Low-contrast background industrial conduits tying the station into the valley
+    const pipeXs = [152, 772, 1184];
+    for (const px of pipeXs) {
+      ctx.fillStyle = "rgba(38, 32, 29, 0.45)";
+      ctx.fillRect(px, CONFIG.CEILING_Y, 22, CONFIG.FLOOR_Y - CONFIG.CEILING_Y);
+      ctx.strokeStyle = "rgba(180, 128, 76, 0.16)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px, CONFIG.CEILING_Y, 22, CONFIG.FLOOR_Y - CONFIG.CEILING_Y);
 
-      // Brass vent nozzle
-      ctx.fillStyle = "#1f3442";
+      // Horizontal flange collars
+      for (let y = 160; y < CONFIG.FLOOR_Y; y += 140) {
+        ctx.fillStyle = "rgba(130, 96, 62, 0.28)";
+        ctx.fillRect(px - 3, y, 28, 6);
+      }
+    }
+
+    const pulseAlpha = 0.08 + 0.06 * Math.sin(time * 2.4);
+    ctx.strokeStyle = `rgba(92, 225, 255, ${pulseAlpha.toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(163, CONFIG.CEILING_Y);
+    ctx.lineTo(163, CONFIG.FLOOR_Y);
+    ctx.moveTo(783, CONFIG.CEILING_Y);
+    ctx.lineTo(783, CONFIG.FLOOR_Y);
+    ctx.stroke();
+  },
+
+  _drawAmbientMotes(ctx, motes, theme, time) {
+    ctx.save();
+    for (const m of motes) {
+      const mx =
+        CONFIG.WALL_LEFT +
+        (((m.x - CONFIG.WALL_LEFT + m.vx * time) % (CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT) +
+          (CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT)) %
+          (CONFIG.WALL_RIGHT - CONFIG.WALL_LEFT));
+      const my =
+        CONFIG.CEILING_Y +
+        (((m.y - CONFIG.CEILING_Y + m.vy * time) % (CONFIG.FLOOR_Y - CONFIG.CEILING_Y) +
+          (CONFIG.FLOOR_Y - CONFIG.CEILING_Y)) %
+          (CONFIG.FLOOR_Y - CONFIG.CEILING_Y));
+      const twinkle = 0.65 + 0.35 * Math.sin(time * 2.6 + m.phase);
+      ctx.globalAlpha = m.alpha * twinkle;
+      ctx.fillStyle = theme.moteColor;
+      ctx.beginPath();
+      ctx.arc(mx, my, m.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  },
+
+  _drawSideBasaltWall(ctx, side, theme) {
+    for (const seg of side.cols) {
+      const x = side.isRight ? CONFIG.WIDTH - seg.depth : 0;
+      ctx.fillStyle = seg.shade > 0.5 ? theme.frameRock : theme.rockDark;
+      ctx.fillRect(x, seg.y, seg.depth, seg.h + 1);
+
+      // Inner vertical highlight bevel
+      const edgeX = side.isRight ? x : x + seg.depth - 3;
+      ctx.fillStyle = theme.frameHighlight;
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(edgeX, seg.y + 1, 3, seg.h - 2);
+      ctx.globalAlpha = 1;
+
+      // Subtle horizontal basalt seam
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, seg.y);
+      ctx.lineTo(x + seg.depth, seg.y);
+      ctx.stroke();
+    }
+  },
+
+  _drawWallLantern(ctx, wallX, y, dir, theme, time) {
+    const cx = wallX + dir * 10;
+    const flicker = 0.85 + 0.15 * Math.sin(time * 7.5 + y);
+
+    // Warm radial glow
+    const glow = ctx.createRadialGradient(cx, y, 2, cx, y, 42);
+    glow.addColorStop(0, theme.lampGlow);
+    glow.addColorStop(1, "rgba(255, 180, 90, 0)");
+    ctx.save();
+    ctx.globalAlpha = flicker;
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, y, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Brass bracket & glowing bulb
+    ctx.fillStyle = "#4b3827";
+    ctx.fillRect(dir > 0 ? wallX : wallX - 8, y - 3, 8, 6);
+    ctx.fillStyle = "#ffe5a8";
+    ctx.beginPath();
+    ctx.arc(cx, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+  },
+
+  drawPlatforms(ctx, platforms, env) {
+    const theme = env.theme;
+    for (let i = 0; i < platforms.length; i += 1) {
+      const p = platforms[i];
+      const rockMeta = env.platformRocks[i];
+
+      if (p.isFloor) {
+        // Thick volcanic basalt floor crust matching exact FLOOR_Y collision top
+        const crustGrad = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+        crustGrad.addColorStop(0, theme.floorTop);
+        crustGrad.addColorStop(0.22, theme.rockMid);
+        crustGrad.addColorStop(1, theme.rockDark);
+        ctx.fillStyle = crustGrad;
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+
+        // Crisp walking edge highlight so ground level reads instantly
+        ctx.fillStyle = theme.floorHighlight;
+        ctx.fillRect(p.x, p.y, p.w, 4);
+
+        // Subtle stone slab seams along floor
+        ctx.strokeStyle = "rgba(10, 14, 18, 0.5)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let sx = p.x + 88; sx < p.x + p.w; sx += 96) {
+          ctx.moveTo(sx, p.y + 4);
+          ctx.lineTo(sx - 6, p.y + p.h);
+        }
+        ctx.stroke();
+
+        // Subtle brass safety trim beneath the floor edge
+        ctx.strokeStyle = "rgba(217, 154, 78, 0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y + p.h);
+        ctx.lineTo(p.x + p.w, p.y + p.h);
+        ctx.stroke();
+        continue;
+      }
+
+      // Jagged hanging volcanic rock underside (purely decorative below hitbox)
+      if (rockMeta) {
+        ctx.fillStyle = theme.rockDark;
+        ctx.beginPath();
+        ctx.moveTo(p.x + 4, p.y + p.h - 2);
+        for (const pt of rockMeta.underside) {
+          ctx.lineTo(p.x + pt.dx, p.y + pt.dy);
+        }
+        ctx.lineTo(p.x + p.w - 4, p.y + p.h - 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle stone highlight edge
+        ctx.strokeStyle = theme.rockLight;
+        ctx.lineWidth = 1.2;
+        ctx.globalAlpha = 0.38;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        // Glowing mineral crystal vein nestled under platform rock
+        ctx.strokeStyle = theme.mineralVein;
+        ctx.globalAlpha = 0.4;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(p.x + rockMeta.veinX, p.y + p.h + 1);
+        ctx.lineTo(p.x + rockMeta.veinX + 6, p.y + p.h + rockMeta.veinDrop);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Solid industrial stone-and-brass deck matching exact collision hitbox
+      const deckGrad = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+      deckGrad.addColorStop(0, "#3b4e5c");
+      deckGrad.addColorStop(1, "#22303b");
+      ctx.fillStyle = deckGrad;
+      ctx.beginPath();
+      ctx.roundRect(p.x, p.y, p.w, p.h, 3);
+      ctx.fill();
+
+      // Crisp bright top walking trim for instant player readability
+      ctx.fillStyle = "#7a9db0";
+      ctx.fillRect(p.x + 2, p.y, p.w - 4, 4.5);
+
+      // Brass edge frame & rivets
+      ctx.strokeStyle = "rgba(217, 154, 78, 0.58)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(p.x, p.y, p.w, p.h, 3);
+      ctx.stroke();
+
+      ctx.fillStyle = CONFIG.COLORS.brassLight;
+      ctx.beginPath();
+      ctx.arc(p.x + 11, p.y + p.h / 2 + 2, 2.3, 0, Math.PI * 2);
+      ctx.arc(p.x + p.w - 11, p.y + p.h / 2 + 2, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Center brass strut bracket
+      ctx.fillStyle = "rgba(217, 154, 78, 0.35)";
+      ctx.fillRect(p.x + p.w / 2 - 14, p.y + p.h - 6, 28, 6);
+    }
+  },
+
+  drawGeysers(ctx, geysers, env, time) {
+    const theme = env.theme;
+    for (const g of geysers) {
+      const centerX = g.x + g.w / 2;
+      const colHeight = g.steamHeight * 0.72;
+
+      // Wide billowing outer steam column
+      const outerGrad = ctx.createLinearGradient(0, g.y, 0, g.y - colHeight);
+      const outerAlpha = 0.2 + g.activeFlash * 0.28 + Math.sin(time * 5.2) * 0.04;
+      outerGrad.addColorStop(0, `rgba(92, 225, 255, ${outerAlpha.toFixed(3)})`);
+      outerGrad.addColorStop(0.55, `rgba(170, 240, 255, ${(outerAlpha * 0.55).toFixed(3)})`);
+      outerGrad.addColorStop(1, "rgba(170, 240, 255, 0)");
+      ctx.fillStyle = outerGrad;
+      ctx.beginPath();
+      ctx.moveTo(g.x + 6, g.y);
+      ctx.lineTo(g.x - 10, g.y - colHeight);
+      ctx.lineTo(g.x + g.w + 10, g.y - colHeight);
+      ctx.lineTo(g.x + g.w - 6, g.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bright pressurized core jet
+      const coreGrad = ctx.createLinearGradient(0, g.y, 0, g.y - colHeight * 0.75);
+      coreGrad.addColorStop(0, `rgba(232, 252, 255, ${(0.38 + g.activeFlash * 0.35).toFixed(3)})`);
+      coreGrad.addColorStop(1, "rgba(232, 252, 255, 0)");
+      ctx.fillStyle = coreGrad;
+      ctx.fillRect(centerX - 11, g.y - colHeight * 0.75, 22, colHeight * 0.75);
+
+      // Rising translucent pressure rings
+      ctx.save();
+      for (let i = 0; i < 3; i += 1) {
+        const p = (time * 1.1 + i / 3) % 1;
+        const ry = g.y - 10 - p * colHeight * 0.8;
+        const rx = 18 + p * 18;
+        ctx.globalAlpha = (1 - p) * 0.45;
+        ctx.strokeStyle = "#bcf6ff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(centerX, ry, rx, 5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Mineral sinter / travertine cone mound framing the nozzle
+      ctx.fillStyle = theme.sinterColor;
+      ctx.beginPath();
+      ctx.moveTo(g.x - 12, g.y + g.h);
+      ctx.lineTo(g.x + 2, g.y + 3);
+      ctx.lineTo(g.x + g.w - 2, g.y + 3);
+      ctx.lineTo(g.x + g.w + 12, g.y + g.h);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = theme.sinterLight;
+      ctx.lineWidth = 1.5;
+      ctx.globalAlpha = 0.65;
+      ctx.beginPath();
+      ctx.moveTo(g.x - 10, g.y + g.h - 2);
+      ctx.lineTo(g.x + 2, g.y + 4);
+      ctx.moveTo(g.x + g.w + 10, g.y + g.h - 2);
+      ctx.lineTo(g.x + g.w - 2, g.y + 4);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Pressurized brass & cyan nozzle collar (matches exact hitbox)
+      ctx.fillStyle = "#183340";
       ctx.strokeStyle = CONFIG.COLORS.cyan;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(g.x, g.y, g.w, g.h, [4, 4, 0, 0]);
+      ctx.roundRect(g.x, g.y, g.w, g.h, [5, 5, 2, 2]);
       ctx.fill();
       ctx.stroke();
 
-      // Upward chevrons showing lift direction
-      ctx.strokeStyle = "rgba(180, 245, 255, 0.72)";
-      ctx.lineWidth = 2;
-      const offset = (time * 38) % 24;
+      // Glowing turquoise rim slot
+      ctx.fillStyle = "#a2f6ff";
+      ctx.fillRect(g.x + 8, g.y + 2, g.w - 16, 4);
+
+      // Clean upward chevrons indicating boost direction
+      ctx.strokeStyle = "rgba(210, 250, 255, 0.85)";
+      ctx.lineWidth = 2.2;
+      const offset = (time * 42) % 24;
       for (let i = 0; i < 2; i += 1) {
-        const y = g.y - 12 - i * 24 - offset;
+        const y = g.y - 14 - i * 24 - offset;
         ctx.beginPath();
-        ctx.moveTo(g.x + g.w / 2 - 10, y + 6);
-        ctx.lineTo(g.x + g.w / 2, y - 2);
-        ctx.lineTo(g.x + g.w / 2 + 10, y + 6);
+        ctx.moveTo(centerX - 10, y + 6);
+        ctx.lineTo(centerX, y - 2);
+        ctx.lineTo(centerX + 10, y + 6);
         ctx.stroke();
       }
     }
   },
 
-  drawHazards(ctx, hazards, time) {
+  drawHazards(ctx, hazards, theme, time) {
     for (const h of hazards) {
-      // Vent base
+      const centerX = h.x + h.w / 2;
+
+      // Charred volcanic rock collar framing the fissure
+      ctx.fillStyle = theme.rockDark;
+      ctx.beginPath();
+      ctx.moveTo(h.x - 10, h.y + h.h);
+      ctx.lineTo(h.x + 3, h.y + 2);
+      ctx.lineTo(h.x + h.w - 3, h.y + 2);
+      ctx.lineTo(h.x + h.w + 10, h.y + h.h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Vent metal grate & state border
       const borderColor =
         h.state === "active"
           ? CONFIG.COLORS.hazard
           : h.state === "warn"
             ? CONFIG.COLORS.hazardWarn
-            : "#6d4c42";
+            : "#785346";
 
-      ctx.fillStyle = "#2b1d1b";
+      ctx.fillStyle = h.state === "off" ? "#261a18" : "#401e17";
       ctx.strokeStyle = borderColor;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(h.x, h.y, h.w, h.h, [4, 4, 0, 0]);
+      ctx.roundRect(h.x, h.y, h.w, h.h, [4, 4, 2, 2]);
       ctx.fill();
       ctx.stroke();
 
-      // Warning shimmer before eruption
-      if (h.state === "warn") {
-        const blink = 0.28 + 0.25 * Math.sin(time * 26);
-        ctx.fillStyle = `rgba(255, 188, 66, ${blink.toFixed(3)})`;
-        ctx.fillRect(h.x + 8, h.y - h.jetHeight * 0.45, h.w - 16, h.jetHeight * 0.45);
-
-        ctx.fillStyle = CONFIG.COLORS.hazardWarn;
-        ctx.font = "bold 11px Segoe UI, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("STEAM", h.x + h.w / 2, h.y - 12);
+      // Industrial warning grate slats
+      ctx.strokeStyle = h.state === "off" ? "rgba(190, 120, 90, 0.35)" : borderColor;
+      ctx.lineWidth = 1.8;
+      for (let gx = h.x + 12; gx < h.x + h.w - 8; gx += 12) {
+        ctx.beginPath();
+        ctx.moveTo(gx, h.y + 3);
+        ctx.lineTo(gx, h.y + h.h - 3);
+        ctx.stroke();
       }
 
-      // Active scalding steam column
+      // Faint magma shimmer inside fissure even when dormant
+      if (h.state === "off") {
+        const ember = 0.16 + 0.1 * Math.sin(time * 3.5 + h.x);
+        ctx.fillStyle = `rgba(255, 92, 42, ${ember.toFixed(3)})`;
+        ctx.fillRect(h.x + 8, h.y - 3, h.w - 16, 4);
+      }
+
+      // Telegraph warning shimmer before eruption
+      if (h.state === "warn") {
+        const blink = 0.3 + 0.25 * Math.sin(time * 26);
+        const warnGrad = ctx.createLinearGradient(0, h.y, 0, h.y - h.jetHeight * 0.55);
+        warnGrad.addColorStop(0, `rgba(255, 188, 66, ${blink.toFixed(3)})`);
+        warnGrad.addColorStop(1, "rgba(255, 188, 66, 0)");
+        ctx.fillStyle = warnGrad;
+        ctx.fillRect(h.x + 6, h.y - h.jetHeight * 0.55, h.w - 12, h.jetHeight * 0.55);
+
+        // High-contrast warning pill
+        ctx.fillStyle = "rgba(38, 22, 14, 0.85)";
+        ctx.beginPath();
+        ctx.roundRect(centerX - 26, h.y - 28, 52, 16, 4);
+        ctx.fill();
+        ctx.fillStyle = CONFIG.COLORS.hazardWarn;
+        ctx.font = "800 10px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("STEAM", centerX, h.y - 16.5);
+      }
+
+      // Active roaring scalding steam jet matching exact hazard.jetHeight hitbox
       if (h.state === "active") {
-        const jetGrad = ctx.createLinearGradient(0, h.y, 0, h.y - h.jetHeight);
-        jetGrad.addColorStop(0, "rgba(255, 94, 58, 0.85)");
-        jetGrad.addColorStop(0.65, "rgba(255, 130, 68, 0.42)");
-        jetGrad.addColorStop(1, "rgba(255, 130, 68, 0)");
-        ctx.fillStyle = jetGrad;
+        const outerJet = ctx.createLinearGradient(0, h.y, 0, h.y - h.jetHeight);
+        outerJet.addColorStop(0, "rgba(255, 92, 48, 0.92)");
+        outerJet.addColorStop(0.65, "rgba(255, 134, 68, 0.52)");
+        outerJet.addColorStop(1, "rgba(255, 134, 68, 0)");
+        ctx.fillStyle = outerJet;
         ctx.fillRect(h.x + 6, h.y - h.jetHeight, h.w - 12, h.jetHeight);
+
+        // White-hot pressurized core flicker
+        const coreW = 14 + Math.sin(time * 42 + h.x) * 4;
+        const innerJet = ctx.createLinearGradient(0, h.y, 0, h.y - h.jetHeight * 0.82);
+        innerJet.addColorStop(0, "rgba(255, 240, 210, 0.85)");
+        innerJet.addColorStop(1, "rgba(255, 180, 110, 0)");
+        ctx.fillStyle = innerJet;
+        ctx.fillRect(centerX - coreW / 2, h.y - h.jetHeight * 0.82, coreW, h.jetHeight * 0.82);
+
+        // Base glow halo on floor crust
+        const halo = ctx.createRadialGradient(centerX, h.y, 4, centerX, h.y, 46);
+        halo.addColorStop(0, "rgba(255, 118, 56, 0.45)");
+        halo.addColorStop(1, "rgba(255, 118, 56, 0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(centerX, h.y, 46, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   },
@@ -1799,10 +2578,12 @@ class GeyserSolenoidGame {
 
   render() {
     const ctx = this.ctx;
-    WorldRenderer.drawBackground(ctx, this.worldTime);
-    WorldRenderer.drawPlatforms(ctx, this.level.platforms);
-    WorldRenderer.drawGeysers(ctx, this.level.geysers, this.worldTime);
-    WorldRenderer.drawHazards(ctx, this.level.hazards, this.worldTime);
+    const env = this.level.environment;
+    WorldRenderer.drawBackground(ctx, env, this.worldTime);
+    WorldRenderer.drawChamberFrame(ctx, env, this.worldTime);
+    WorldRenderer.drawPlatforms(ctx, this.level.platforms, env);
+    WorldRenderer.drawGeysers(ctx, this.level.geysers, env, this.worldTime);
+    WorldRenderer.drawHazards(ctx, this.level.hazards, env.theme, this.worldTime);
 
     const activePlay = this.state.is(GAME_STATES.PLAYING);
     const targetPin = activePlay
