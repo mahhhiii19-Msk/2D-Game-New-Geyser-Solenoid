@@ -69,10 +69,10 @@ const CONFIG = Object.freeze({
     MAX: 100,
     WARNING_AT: 55,           // 0..54 SAFE, 55..79 WARNING, 80..100 CRITICAL
     CRITICAL_AT: 80,
-    START_L1: 24,
-    START_L2: 34,
-    AMBIENT_RATE_L1: 1.05,    // Gentle PSI/sec rise during active play
-    AMBIENT_RATE_L2: 1.65,
+    START_L1: 18,
+    START_L2: 28,
+    AMBIENT_RATE_L1: 0.85,    // Gentle PSI/sec rise for beginner-friendly Level 1
+    AMBIENT_RATE_L2: 1.45,    // Brisker yet fair PSI/sec rise for Level 2
     PERFECT_RELIEF: -18,      // Green full-beat solenoid activation vents pressure
     GOOD_RELIEF: -10,         // Amber half-beat solenoid activation vents pressure
     LOCK_BONUS_RELIEF: -12,   // Sealing a magnetic pin lock relieves chamber pressure
@@ -241,9 +241,9 @@ const LEVEL_DATA = Object.freeze([
         w: 68,
         h: 16,
         jetHeight: 92,
-        offTime: 2.1,
+        offTime: 2.3,
         warnTime: 1.2,
-        activeTime: 1.35,
+        activeTime: 1.3,
         phase: 0.2,
       },
       {
@@ -252,9 +252,9 @@ const LEVEL_DATA = Object.freeze([
         w: 68,
         h: 16,
         jetHeight: 92,
-        offTime: 2.1,
+        offTime: 2.3,
         warnTime: 1.2,
-        activeTime: 1.35,
+        activeTime: 1.3,
         phase: 2.2,
       },
       {
@@ -263,9 +263,9 @@ const LEVEL_DATA = Object.freeze([
         w: 68,
         h: 16,
         jetHeight: 190,
-        offTime: 2.4,
+        offTime: 2.5,
         warnTime: 1.25,
-        activeTime: 1.5,
+        activeTime: 1.4,
         phase: 0.9,
         blocksRoute: true,
       },
@@ -564,14 +564,14 @@ const LEVEL_DATA = Object.freeze([
         y: 255,
         pinIds: ["PIN-B5"],
         timing: {
-          needleSpeed: 0.96,
-          sweetWidth: 0.14,
-          outerWidth: 0.31,
+          needleSpeed: 0.92,
+          sweetWidth: 0.15,
+          outerWidth: 0.33,
           phase: 0.4,
           beats: [
-            { center: 0.5, sweetWidth: 0.14, outerWidth: 0.31, speed: 0.96 },
-            { center: 0.70, sweetWidth: 0.14, outerWidth: 0.30, speed: 1.05 },
-            { center: 0.30, sweetWidth: 0.14, outerWidth: 0.30, speed: 1.12 },
+            { center: 0.5, sweetWidth: 0.15, outerWidth: 0.33, speed: 0.92 },
+            { center: 0.68, sweetWidth: 0.15, outerWidth: 0.32, speed: 0.98 },
+            { center: 0.32, sweetWidth: 0.15, outerWidth: 0.32, speed: 1.04 },
           ],
         },
       },
