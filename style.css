@@ -276,6 +276,12 @@ body {
   border-color: var(--brass-bright);
 }
 
+.btn-hud.is-muted {
+  background: rgba(24, 30, 36, 0.78);
+  border-color: rgba(158, 179, 194, 0.35);
+  color: var(--text-muted);
+}
+
 .hint-text {
   margin: 1.5cqw 0 0;
   font-size: clamp(10px, 1.08cqw, 13px);

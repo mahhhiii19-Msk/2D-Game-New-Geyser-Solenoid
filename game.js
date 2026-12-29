@@ -842,6 +842,10 @@ class InputManager {
       this.callbacks.onPulseRequested("keyboard");
     } else if (code === "KeyP" || code === "Escape") {
       this.callbacks.onPauseToggle();
+    } else if (code === "KeyM") {
+      if (this.callbacks.onMuteToggle) {
+        this.callbacks.onMuteToggle();
+      }
     } else if (code === "KeyR") {
       this.callbacks.onRestartRequested();
     } else if (code === "Enter") {
@@ -1052,6 +1056,7 @@ class Player {
       this.coyoteTimer = 0;
       this.fromGeyser = false;
       this.landSquash = -0.17; // Stretch upward briefly
+      this.justJumped = true;
       if (particles) {
         for (let i = 0; i < 5; i += 1) {
           particles.spawn({
@@ -1567,8 +1572,9 @@ class LevelRuntime {
     return this.collectedValvesCount >= this.totalValves;
   }
 
-  allObjectivesComplete() {
-    return this.allPinsLocked() && this.allValvesCollected();
+  allObjectivesComplete(pressureSystem = null) {
+    const pressureOk = !pressureSystem || pressureSystem.getZone() !== "CRITICAL";
+    return this.allPinsLocked() && this.allValvesCollected() && pressureOk;
   }
 
   allPinsLocked() {
@@ -2211,6 +2217,300 @@ class ParticleSystem {
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------
+   9b. SoundManager — Procedural Web Audio SFX (Optional & Zero External Files)
+   ------------------------------------------------------------------------- */
+class SoundManager {
+  constructor() {
+    this.ctx = null;
+    this.noiseBuffer = null;
+    this.muted = this._loadMuted();
+    this.cooldowns = new Map();
+  }
+
+  _loadMuted() {
+    try {
+      return typeof localStorage !== "undefined" && localStorage.getItem("gs_muted") === "1";
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  _saveMuted() {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("gs_muted", this.muted ? "1" : "0");
+      }
+    } catch (_e) {
+      // Ignore storage errors (private browsing, sandboxed iframes, etc.)
+    }
+  }
+
+  unlock() {
+    if (this.muted) {
+      return null;
+    }
+    const AudioCtx = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
+    if (!AudioCtx) {
+      return null;
+    }
+    if (!this.ctx) {
+      try {
+        this.ctx = new AudioCtx();
+      } catch (_e) {
+        return null;
+      }
+    }
+    if (this.ctx.state === "suspended" && typeof this.ctx.resume === "function") {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    this._saveMuted();
+    if (!this.muted) {
+      this.unlock();
+      this.playTone(580, 740, 0.09, "sine", 0.08);
+    }
+    return this.muted;
+  }
+
+  _canPlay(key, minGapMs) {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const prev = this.cooldowns.get(key) || 0;
+    if (now - prev < minGapMs) {
+      return false;
+    }
+    this.cooldowns.set(key, now);
+    return true;
+  }
+
+  playTone(freqStart, freqEnd, duration, type = "sine", volume = 0.1, delay = 0) {
+    const ctx = this.unlock();
+    if (!ctx) return;
+    const t0 = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, t0);
+    if (freqEnd !== freqStart) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t0 + duration);
+    }
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(volume, t0 + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + duration + 0.02);
+  }
+
+  playNoise(duration, cutoff = 1100, volume = 0.08, delay = 0) {
+    const ctx = this.unlock();
+    if (!ctx) return;
+    if (!this.noiseBuffer) {
+      const length = Math.floor(ctx.sampleRate * 0.6);
+      const buf = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < length; i += 1) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buf;
+    }
+    const t0 = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(cutoff, t0);
+    filter.Q.setValueAtTime(1.1, t0);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(volume, t0 + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(t0);
+    src.stop(t0 + duration + 0.02);
+  }
+
+  playJump() { this.playTone(230, 410, 0.11, "triangle", 0.075); }
+  playGeyser() { this.playNoise(0.28, 860, 0.09); this.playTone(200, 560, 0.22, "sine", 0.06); }
+  playPerfect() { this.playTone(523, 523, 0.11, "triangle", 0.11, 0); this.playTone(784, 880, 0.16, "sine", 0.11, 0.07); }
+  playGood() { this.playTone(440, 523, 0.13, "triangle", 0.09); }
+  playPinLock() { this.playTone(392, 523, 0.1, "square", 0.055, 0); this.playTone(659, 659, 0.18, "triangle", 0.11, 0.06); }
+  playVaultSolved() { this.playTone(523, 523, 0.14, "triangle", 0.1, 0); this.playTone(659, 659, 0.14, "triangle", 0.1, 0.09); this.playTone(1046, 1046, 0.28, "sine", 0.12, 0.18); }
+  playValve() { this.playNoise(0.24, 1500, 0.065); this.playTone(587, 880, 0.18, "sine", 0.095); }
+  playBleed() { this.playNoise(0.36, 1800, 0.09); this.playTone(420, 260, 0.18, "triangle", 0.06); }
+  playMiss() { this.playTone(210, 125, 0.18, "sawtooth", 0.075); }
+  playWrongOrder() { this.playTone(185, 145, 0.1, "square", 0.06, 0); this.playTone(150, 115, 0.14, "square", 0.06, 0.11); }
+  playHazardWarn() { if (this._canPlay("hazWarn", 1900)) this.playNoise(0.22, 2200, 0.042); }
+  playHazardHit() { this.playNoise(0.26, 700, 0.11); this.playTone(155, 72, 0.22, "sawtooth", 0.09); }
+  playPressureWarn() { if (this._canPlay("psiWarn", 4200)) this.playTone(620, 620, 0.14, "sine", 0.065); }
+  playPressureCritical() { if (this._canPlay("psiCrit", 2300)) { this.playTone(840, 840, 0.09, "triangle", 0.085, 0); this.playTone(840, 740, 0.11, "triangle", 0.08, 0.12); } }
+  playOverpressure() { this.playNoise(0.45, 520, 0.13); this.playTone(165, 55, 0.35, "sawtooth", 0.1); }
+  playWin() { [523, 659, 784, 1046].forEach((f, i) => this.playTone(f, f, 0.22, "triangle", 0.1, i * 0.1)); }
+  playGameOver() { [330, 277, 220].forEach((f, i) => this.playTone(f, f * 0.96, 0.24, "sawtooth", 0.075, i * 0.13)); }
+}
+
+/* -------------------------------------------------------------------------
+   9c. FeedbackSystem — Toasts, Screen Shake, Flashes & Hazard Proximity
+   ------------------------------------------------------------------------- */
+class FeedbackSystem {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.toast = null; // { title, detail, color, age, life }
+    this.shakeIntensity = 0;
+    this.shakeTimer = 0;
+    this.shakeDuration = 0.001;
+    this.flashColor = "#ffffff";
+    this.flashAlpha = 0;
+    this.flashTimer = 0;
+    this.flashDuration = 0.001;
+    this.nearbyHazard = null; // { dir, distance, state }
+  }
+
+  showToast(title, detail = "", color = CONFIG.COLORS.cyan, life = 2.1) {
+    this.toast = { title, detail, color, age: 0, life };
+  }
+
+  addShake(intensity = 5, duration = 0.18) {
+    if (intensity >= this.shakeIntensity || this.shakeTimer <= 0) {
+      this.shakeIntensity = intensity;
+      this.shakeTimer = duration;
+      this.shakeDuration = Math.max(0.001, duration);
+    }
+  }
+
+  addFlash(color = CONFIG.COLORS.emerald, alpha = 0.16, duration = 0.22) {
+    this.flashColor = color;
+    this.flashAlpha = alpha;
+    this.flashTimer = duration;
+    this.flashDuration = Math.max(0.001, duration);
+  }
+
+  getShakeOffset() {
+    if (this.shakeTimer <= 0) {
+      return { x: 0, y: 0 };
+    }
+    const strength = this.shakeIntensity * (this.shakeTimer / this.shakeDuration);
+    return {
+      x: (Math.random() * 2 - 1) * strength,
+      y: (Math.random() * 2 - 1) * strength,
+    };
+  }
+
+  update(dt, player, level) {
+    if (this.toast) {
+      this.toast.age += dt;
+      if (this.toast.age >= this.toast.life) {
+        this.toast = null;
+      }
+    }
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    }
+    if (this.flashTimer > 0) {
+      this.flashTimer = Math.max(0, this.flashTimer - dt);
+    }
+
+    // Track closest active or warming steam hazard within proximity radius
+    this.nearbyHazard = null;
+    if (player && level) {
+      let bestDist = 148;
+      for (const h of level.hazards) {
+        if (h.state === "off") continue;
+        const hx = h.x + h.w / 2;
+        const hy = h.y - h.jetHeight * 0.35;
+        const d = distance(player.centerX, player.centerY, hx, hy);
+        if (d < bestDist) {
+          bestDist = d;
+          this.nearbyHazard = {
+            x: hx,
+            y: h.y,
+            distance: d,
+            state: h.state,
+            dir: hx > player.centerX + 14 ? "RIGHT" : hx < player.centerX - 14 ? "LEFT" : "NEAR",
+          };
+        }
+      }
+    }
+  }
+
+  draw(ctx, player, cameraX) {
+    // 1. Subtle screen flash pulse on major events
+    if (this.flashTimer > 0) {
+      const a = this.flashAlpha * (this.flashTimer / this.flashDuration);
+      ctx.save();
+      ctx.globalAlpha = clamp(a, 0, 0.32);
+      ctx.fillStyle = this.flashColor;
+      ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+      ctx.restore();
+    }
+
+    // 2. Non-blocking nearby steam hazard warning pill above player
+    if (this.nearbyHazard && player) {
+      const sx = clamp(player.centerX - cameraX, 92, CONFIG.WIDTH - 92);
+      const sy = Math.max(106, player.y - 26);
+      const isActive = this.nearbyHazard.state === "active";
+      const label =
+        this.nearbyHazard.dir === "RIGHT"
+          ? "▲ STEAM RIGHT"
+          : this.nearbyHazard.dir === "LEFT"
+            ? "▲ STEAM LEFT"
+            : "▲ STEAM HAZARD";
+      const c = isActive ? CONFIG.COLORS.hazard : CONFIG.COLORS.hazardWarn;
+
+      ctx.save();
+      ctx.fillStyle = isActive ? "rgba(56, 18, 14, 0.92)" : "rgba(46, 32, 14, 0.9)";
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(sx - 56, sy - 10, 112, 19, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = c;
+      ctx.font = "800 9.5px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(label, sx, sy + 2.8);
+      ctx.restore();
+    }
+
+    // 3. Single crisp Event Toast sitting cleanly inside floor gap (y = 584..610)
+    if (this.toast) {
+      const t = this.toast;
+      const fadeOut = clamp((t.life - t.age) / 0.35, 0, 1);
+      const fadeIn = clamp(t.age / 0.14, 0, 1);
+      const text = t.detail ? `${t.title}  •  ${t.detail}` : t.title;
+
+      ctx.save();
+      ctx.globalAlpha = Math.min(fadeIn, fadeOut);
+      ctx.font = "800 11px Segoe UI, sans-serif";
+      const w = Math.max(190, ctx.measureText(text).width + 28);
+      const h = 24;
+      const x = (CONFIG.WIDTH - w) / 2;
+      const y = 586;
+      ctx.fillStyle = "rgba(9, 17, 24, 0.92)";
+      ctx.strokeStyle = t.color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = t.color;
+      ctx.textAlign = "center";
+      ctx.fillText(text, CONFIG.WIDTH / 2, y + 15.5);
       ctx.restore();
     }
   }
@@ -4571,6 +4871,8 @@ class GeyserSolenoidGame {
       winStats: document.getElementById("winStats"),
       gameOverStats: document.getElementById("gameOverStats"),
       btnStart: document.getElementById("btnStart"),
+      btnMute: document.getElementById("btnMute"),
+      btnMutePaused: document.getElementById("btnMutePaused"),
       btnPause: document.getElementById("btnPause"),
       btnRestartTop: document.getElementById("btnRestartTop"),
       btnResume: document.getElementById("btnResume"),
@@ -4587,6 +4889,9 @@ class GeyserSolenoidGame {
     this.pulseSystem = new PressurePulseSystem();
     this.pressure = new GeothermalPressureSystem();
     this.particles = new ParticleSystem();
+    this.sound = new SoundManager();
+    this.feedback = new FeedbackSystem();
+    this.prevPressureZone = "SAFE";
 
     this.levelIndex = 0;
     this.level = new LevelRuntime(LEVEL_DATA[0]);
@@ -4602,11 +4907,13 @@ class GeyserSolenoidGame {
     this.input = new InputManager(this.canvas, {
       onPulseRequested: (source) => this.handlePulseInput(source),
       onPauseToggle: () => this.togglePause(),
+      onMuteToggle: () => this.toggleMute(),
       onRestartRequested: () => this.handleRestartShortcut(),
       onConfirmKey: () => this.handleConfirmKey(),
     });
 
     this.bindUIEvents();
+    this.syncMuteButtons();
     this.loadLevel(0, false);
     this.syncOverlays(this.state.current);
 
@@ -4624,6 +4931,8 @@ class GeyserSolenoidGame {
     };
 
     blurAndRun(this.ui.btnStart, () => this.startNewGame());
+    blurAndRun(this.ui.btnMute, () => this.toggleMute());
+    blurAndRun(this.ui.btnMutePaused, () => this.toggleMute());
     blurAndRun(this.ui.btnPause, () => this.togglePause());
     blurAndRun(this.ui.btnRestartTop, () => this.restartCurrentLevel());
     blurAndRun(this.ui.btnResume, () => this.resumeGame());
@@ -4719,6 +5028,30 @@ class GeyserSolenoidGame {
     return Math.max(0, this.level.worldWidth - CONFIG.WIDTH);
   }
 
+  toggleMute() {
+    this.sound.toggleMute();
+    this.syncMuteButtons();
+    if (this.state.is(GAME_STATES.PLAYING)) {
+      this.feedback.showToast(
+        this.sound.muted ? "SOUND MUTED" : "SOUND ENABLED",
+        "Press [M] to toggle anytime",
+        this.sound.muted ? CONFIG.COLORS.textMuted : CONFIG.COLORS.cyan,
+        1.5
+      );
+    }
+  }
+
+  syncMuteButtons() {
+    const label = this.sound.muted ? "SFX: Off" : "SFX: On";
+    const pressed = this.sound.muted ? "true" : "false";
+    for (const btn of [this.ui.btnMute, this.ui.btnMutePaused]) {
+      if (!btn) continue;
+      btn.textContent = label;
+      btn.setAttribute("aria-pressed", pressed);
+      btn.classList.toggle("is-muted", this.sound.muted);
+    }
+  }
+
   loadLevel(index, clearEffects) {
     this.levelIndex = clamp(index, 0, LEVEL_DATA.length - 1);
     const levelDef = LEVEL_DATA[this.levelIndex];
@@ -4731,6 +5064,10 @@ class GeyserSolenoidGame {
       levelDef.id === 2 ? CONFIG.PRESSURE.START_L2 : CONFIG.PRESSURE.START_L1,
       levelDef.id === 2 ? CONFIG.PRESSURE.AMBIENT_RATE_L2 : CONFIG.PRESSURE.AMBIENT_RATE_L1
     );
+    this.prevPressureZone = this.pressure.getZone();
+    if (this.feedback) {
+      this.feedback.reset();
+    }
     this.transitionTimer = 0;
     this.input.clearHeldInputs();
     if (clearEffects) {
@@ -4758,11 +5095,17 @@ class GeyserSolenoidGame {
       const sealedCount = this.level.machines.filter((m) => m.complete).length;
       this.pressure.setSealedCount(sealedCount);
       this.pressure.adjust(CONFIG.PRESSURE.LOCK_BONUS_RELIEF, `${pin.id} SEALED`);
+      this.sound.playPinLock();
+      this.feedback.addFlash(CONFIG.COLORS.emerald, 0.12, 0.2);
+      this.feedback.showToast(`${pin.id} LOCKED`, `${CONFIG.PRESSURE.LOCK_BONUS_RELIEF} PSI`, CONFIG.COLORS.emerald, 1.9);
 
       // Trigger multi-solenoid sequence puzzle progress & completion bonus
       if (sourceMachine && sourceMachine.puzzleId) {
         const puzzle = this.level.recordPuzzleFeedback(sourceMachine, true);
         if (puzzle && puzzle.solved) {
+          this.sound.playVaultSolved();
+          this.feedback.addFlash(CONFIG.COLORS.emerald, 0.2, 0.3);
+          this.feedback.showToast(`${puzzle.id} SEALED!`, `Bonus ${puzzle.rewardRelief || -8} PSI`, CONFIG.COLORS.emerald, 2.5);
           this.pressure.adjust(puzzle.rewardRelief || -8, `${puzzle.id} SEALED`);
           this.pulseSystem.addText(pin.x, pin.y - 58, `${puzzle.id} SEALED! (${puzzle.rewardRelief || -8} PSI)`, CONFIG.COLORS.emerald);
         } else if (puzzle) {
@@ -4782,8 +5125,8 @@ class GeyserSolenoidGame {
         this.level.tutorial.doneTimer = CONFIG.PULSE.TUTORIAL_DONE_DISPLAY;
       }
 
-      if (this.level.allObjectivesComplete()) {
-        this.handleLevelComplete();
+      if (this.checkLevelObjectives()) {
+        return;
       } else if (this.level.allPinsLocked() && !this.level.allValvesCollected()) {
         this.pulseSystem.lastResultLabel = "VALVES REMAINING!";
         this.pulseSystem.lastResultColor = "#ffd166";
@@ -4818,6 +5161,9 @@ class GeyserSolenoidGame {
       this.pulseSystem.cooldown = CONFIG.PULSE.COOLDOWN;
       this.pulseSystem.feedbackTimer = 0.9;
       this.pressure.adjust(CONFIG.PRESSURE.BLEED_RELIEF, `${targetBleed.id} VENT`);
+      this.sound.playBleed();
+      this.feedback.addShake(3.5, 0.18);
+      this.feedback.showToast("PRESSURE VENTED", `${targetBleed.id}  ${CONFIG.PRESSURE.BLEED_RELIEF} PSI`, CONFIG.COLORS.cyan, 2.0);
       this.pulseSystem.lastResultLabel = `PRESSURE VENTED (${CONFIG.PRESSURE.BLEED_RELIEF} PSI)`;
       this.pulseSystem.lastResultColor = CONFIG.COLORS.emerald;
       this.pulseSystem.addWave(targetBleed.x, targetBleed.y - 28, 112, CONFIG.COLORS.emerald);
@@ -4828,6 +5174,7 @@ class GeyserSolenoidGame {
         CONFIG.COLORS.emerald
       );
       this.particles.spawnBurst(targetBleed.x, targetBleed.y - 34, 18, "rgba(155, 244, 255, 0.85)", 200);
+      this.checkLevelObjectives();
       return;
     }
 
@@ -4851,6 +5198,10 @@ class GeyserSolenoidGame {
           : "SEQUENCE LOCKED";
         this.level.recordPuzzleFeedback(targetMachine, false, msg);
         this.pressure.adjust(6, "WRONG ORDER");
+        this.sound.playWrongOrder();
+        this.feedback.addShake(4.5, 0.18);
+        this.feedback.addFlash(CONFIG.COLORS.hazard, 0.12, 0.18);
+        this.feedback.showToast("WRONG SEQUENCE", msg, CONFIG.COLORS.hazardWarn, 2.4);
         this.pulseSystem.lastResultLabel = msg;
         this.pulseSystem.lastResultColor = CONFIG.COLORS.hazard;
         this.pulseSystem.addWave(targetMachine.x, targetMachine.coilY, 78, CONFIG.COLORS.hazard);
@@ -4872,6 +5223,9 @@ class GeyserSolenoidGame {
         }
         const dir = this.level.getMachineMissDirection(targetMachine);
         const overpressured = this.pressure.adjust(CONFIG.PRESSURE.MISS_SPIKE, "MISS SPIKE");
+        this.sound.playMiss();
+        this.feedback.addShake(3.5, 0.15);
+        this.feedback.showToast(`TIMING MISS (TOO ${dir})`, `+${CONFIG.PRESSURE.MISS_SPIKE} PSI`, CONFIG.COLORS.hazard, 1.8);
         this.pulseSystem.lastResultLabel = `TOO ${dir}!`;
         this.pulseSystem.lastResultColor = CONFIG.COLORS.hazard;
         this.pulseSystem.addWave(targetMachine.x, targetMachine.coilY, 92, CONFIG.COLORS.hazard);
@@ -4902,6 +5256,12 @@ class GeyserSolenoidGame {
         isSweet ? CONFIG.PRESSURE.PERFECT_RELIEF : CONFIG.PRESSURE.GOOD_RELIEF,
         `${targetMachine.id} ${isSweet ? "PERFECT" : "GOOD"}`
       );
+      if (isSweet) {
+        this.sound.playPerfect();
+        this.feedback.addShake(2.5, 0.1);
+      } else {
+        this.sound.playGood();
+      }
 
       const beatState = this.level.advanceMachineBeat(targetMachine, timingQuality);
       const streakSuffix = this.pulseSystem.streak >= 2 ? ` x${this.pulseSystem.streak}` : "";
@@ -4997,9 +5357,31 @@ class GeyserSolenoidGame {
     this.applyPinLockProgress(targetPin, gain, isSweet, linkedMachine);
   }
 
+  checkLevelObjectives() {
+    if (this.level.allObjectivesComplete(this.pressure)) {
+      this.handleLevelComplete();
+      return true;
+    }
+    if (
+      this.level.allPinsLocked() &&
+      this.level.allValvesCollected() &&
+      this.pressure.getZone() === "CRITICAL"
+    ) {
+      this.feedback.showToast(
+        "PRESSURE CRITICAL!",
+        "Use a Bleed Valve to stabilize & seal sector",
+        CONFIG.COLORS.hazard,
+        2.4
+      );
+    }
+    return false;
+  }
+
   handleLevelComplete() {
+    this.sound.playWin();
     if (this.levelIndex < LEVEL_DATA.length - 1) {
       this.transitionTimer = CONFIG.LEVEL_TRANSITION_DELAY;
+      this.feedback.showToast(`${this.level.def.name.toUpperCase()} SEALED`, "Advancing to Core Manifold", CONFIG.COLORS.emerald, 2.4);
     } else {
       this.ui.winStats.textContent =
         `Cleared all ${LEVEL_DATA.length} levels • Pins locked: ${this.totalPinsLocked} ` +
@@ -5011,6 +5393,10 @@ class GeyserSolenoidGame {
 
   handleOverpressure() {
     this.pressure.triggerOverpressureRelease();
+    this.sound.playOverpressure();
+    this.feedback.addShake(9, 0.36);
+    this.feedback.addFlash(CONFIG.COLORS.hazard, 0.25, 0.35);
+    this.feedback.showToast("OVERPRESSURE VENT!", `-${CONFIG.PRESSURE.OVERPRESSURE_DAMAGE} Integrity • Reset to ${CONFIG.PRESSURE.OVERPRESSURE_RESET} PSI`, CONFIG.COLORS.hazard, 2.8);
     this.player.invulnTimer = 0; // Emergency steam blast affects integrity directly
     this.player.applyDamage(CONFIG.PRESSURE.OVERPRESSURE_DAMAGE, CONFIG.WIDTH / 2);
     this.pulseSystem.addWave(576, 118, 175, CONFIG.COLORS.hazard);
@@ -5027,6 +5413,7 @@ class GeyserSolenoidGame {
   }
 
   triggerGameOver() {
+    this.sound.playGameOver();
     this.ui.gameOverStats.textContent =
       `Level ${this.level.def.id} (${this.level.def.name}) • ` +
       `Pins locked: ${this.level.lockedPinsCount}/${this.level.totalPins} • ` +
@@ -5079,7 +5466,33 @@ class GeyserSolenoidGame {
       }
     }
 
+    // Emit gentle throttled warnings when crossing or staying in high pressure zones
+    const currentZone = this.pressure.getZone();
+    if (currentZone !== this.prevPressureZone) {
+      if (currentZone === "WARNING") {
+        this.sound.playPressureWarn();
+        this.feedback.showToast("PRESSURE WARNING", "Activate solenoid or bleed valve soon", CONFIG.COLORS.hazardWarn, 2.4);
+      } else if (currentZone === "CRITICAL") {
+        this.sound.playPressureCritical();
+        this.feedback.addFlash(CONFIG.COLORS.hazard, 0.14, 0.24);
+        this.feedback.showToast("CRITICAL PRESSURE!", "Vents +30% faster • Pulse or Bleed!", CONFIG.COLORS.hazard, 2.6);
+      } else if (currentZone === "SAFE" && this.prevPressureZone !== "SAFE") {
+        this.feedback.showToast("PRESSURE STABILIZED", "Chamber back in SAFE zone", CONFIG.COLORS.emerald, 1.8);
+      }
+      this.prevPressureZone = currentZone;
+    } else if (currentZone === "CRITICAL") {
+      this.sound.playPressureCritical();
+    }
+
     this.player.update(dt, this.input, this.level.platforms, this.particles, this.level.worldWidth);
+    if (this.player.justJumped) {
+      this.player.justJumped = false;
+      this.sound.playJump();
+    }
+    this.feedback.update(dt, this.player, this.level);
+    if (this.feedback.nearbyHazard) {
+      this.sound.playHazardWarn();
+    }
 
     // Smooth horizontal camera follow inside expanded scrolling levels
     const targetCamX = clamp(this.player.centerX - CONFIG.WIDTH / 2, 0, this.getMaxCameraX());
@@ -5100,11 +5513,13 @@ class GeyserSolenoidGame {
         valve.collected = true;
         this.valvesCollected += 1;
         this.pressure.adjust(-12, `${valve.id} VENTED`);
+        this.sound.playValve();
+        this.feedback.addFlash("#ffd166", 0.14, 0.22);
+        this.feedback.showToast(`${valve.id} COLLECTED`, "-12 PSI Relief", "#ffd166", 2.0);
         this.particles.spawnBurst(valve.x, valve.y, 18, "#ffd166", 195);
         this.pulseSystem.addWave(valve.x, valve.y, 92, "#ffd166");
         this.pulseSystem.addText(valve.x, valve.y - 28, "VALVE VENTED -12 PSI", "#ffd166");
-        if (this.level.allObjectivesComplete()) {
-          this.handleLevelComplete();
+        if (this.checkLevelObjectives()) {
           return;
         }
       }
@@ -5130,6 +5545,8 @@ class GeyserSolenoidGame {
         this.player.geyserCooldown = 0.28;
         this.player.landSquash = -0.22;
         geyser.activeFlash = 1;
+        this.sound.playGeyser();
+        this.feedback.addShake(2.8, 0.16);
         if (this.pressure.adjust(CONFIG.PRESSURE.GEYSER_SURGE, "GEYSER SURGE")) {
           this.handleOverpressure();
           if (!this.state.is(GAME_STATES.PLAYING)) {
@@ -5165,6 +5582,10 @@ class GeyserSolenoidGame {
         );
         if (tookDamage) {
           this.pressure.adjust(CONFIG.PRESSURE.HAZARD_SPIKE, "STEAM HIT");
+          this.sound.playHazardHit();
+          this.feedback.addShake(6.5, 0.26);
+          this.feedback.addFlash(CONFIG.COLORS.hazard, 0.22, 0.26);
+          this.feedback.showToast("STEAM HAZARD HIT", `-${CONFIG.PLAYER.HAZARD_DAMAGE} Integrity • +${CONFIG.PRESSURE.HAZARD_SPIKE} PSI`, CONFIG.COLORS.hazard, 2.2);
           this.particles.spawnBurst(
             this.player.centerX,
             this.player.centerY,
@@ -5206,9 +5627,10 @@ class GeyserSolenoidGame {
     WorldRenderer.drawBackground(ctx, env, this.worldTime, this.cameraX);
     WorldRenderer.drawChamberFrame(ctx, env, this.worldTime, this.cameraX);
 
-    // World-space gameplay layer translated by cameraX
+    // World-space gameplay layer translated by cameraX + subtle micro screen-shake
+    const shake = activePlay ? this.feedback.getShakeOffset() : { x: 0, y: 0 };
     ctx.save();
-    ctx.translate(-this.cameraX, 0);
+    ctx.translate(-this.cameraX + shake.x, shake.y);
     WorldRenderer.drawPlatforms(ctx, this.level.platforms, env);
     WorldRenderer.drawGeysers(ctx, this.level.geysers, env, this.worldTime);
     WorldRenderer.drawHazards(ctx, this.level.hazards, env.theme, this.worldTime);
@@ -5223,11 +5645,12 @@ class GeyserSolenoidGame {
     WorldRenderer.drawMouseReticle(ctx, this.player, worldMouse, activePlay);
     ctx.restore();
 
-    // Screen-space guidance, off-screen waypoints, and HUD
+    // Screen-space guidance, off-screen waypoints, feedback alerts, and HUD
     if (activePlay) {
       WorldRenderer.drawTutorialCard(ctx, this.level, this.worldTime);
       WorldRenderer.drawBriefingCard(ctx, this.level);
       WorldRenderer.drawOffscreenWaypoints(ctx, this.level, this.cameraX, this.worldTime);
+      this.feedback.draw(ctx, this.player, this.cameraX);
     }
 
     HUDRenderer.draw(

@@ -20,6 +20,9 @@
 
       <!-- Active gameplay utility controls (top-right corner reserved in HUD) -->
       <div id="hudControls" class="hud-controls is-hidden" aria-label="Game controls">
+        <button id="btnMute" type="button" class="btn btn-hud" aria-pressed="false" title="Toggle Sound (M)">
+          SFX: On
+        </button>
         <button id="btnPause" type="button" class="btn btn-hud" title="Pause (P or Esc)">
           Pause
         </button>
@@ -75,6 +78,9 @@
           <div class="button-row">
             <button id="btnResume" type="button" class="btn btn-primary">
               Resume
+            </button>
+            <button id="btnMutePaused" type="button" class="btn btn-secondary" aria-pressed="false">
+              SFX: On
             </button>
             <button id="btnRestartPaused" type="button" class="btn btn-secondary">
               Restart Level
