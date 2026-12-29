@@ -79,9 +79,18 @@ const CONFIG = Object.freeze({
     MISS_SPIKE: 12,           // Timing miss causes a pressure spike
     GEYSER_SURGE: 5,          // Riding a geyser vents steam into the manifold
     HAZARD_SPIKE: 10,         // Getting hit by scalding steam raises pressure
-    OVERPRESSURE_DAMAGE: 15,  // Integrity penalty when gauge hits 100 PSI
-    OVERPRESSURE_RESET: 62,   // Safe drop after emergency pressure release
-    OVERPRESSURE_GRACE: 2.0,  // Seconds before another overpressure event can trigger
+    OVERPRESSURE_DAMAGE: 15,  // Integrity penalty when emergency hold expires at 100 PSI
+    OVERPRESSURE_RESET: 58,   // Clean drop into WARNING zone after emergency release
+    OVERPRESSURE_GRACE: 2.5,  // Seconds before another overpressure cycle can start
+    CRITICAL_HOLD_TIME: 2.5,  // Fair last-chance window at 100 PSI to vent before blast
+    BLEED_RELIEF: -24,        // Emergency bleed station manual pressure vent
+    BLEED_COOLDOWN: 9.0,      // Recharge time between manual vents
+    BLEED_RANGE: 98,          // Player interaction reach for bleed valve
+    SEAL_RATE_REDUCTION: 0.14,// Each sealed solenoid permanently eases ambient PSI buildup
+    HAZARD_SPEED_WARN: 1.15,  // Clear escalation when pressure enters WARNING zone
+    HAZARD_SPEED_CRIT: 1.30,  // Clear escalation when pressure enters CRITICAL zone
+    NEEDLE_SPEED_WARN: 1.06,  // Slightly brisker pulse rhythm under WARNING pressure
+    NEEDLE_SPEED_CRIT: 1.12,  // Brisker pulse rhythm under CRITICAL pressure
   },
 
   LEVEL_TRANSITION_DELAY: 1.5,
@@ -248,6 +257,9 @@ const LEVEL_DATA = Object.freeze([
         activeTime: 1.35,
         phase: 2.2,
       },
+    ],
+    bleedStations: [
+      { id: "BLEED-1", x: 375, y: CONFIG.FLOOR_Y },
     ],
     machines: [
       {
@@ -419,6 +431,10 @@ const LEVEL_DATA = Object.freeze([
       { id: "VALVE-1", x: 195, y: 434 },
       { id: "VALVE-2", x: 1190, y: 274 },
       { id: "VALVE-3", x: 1392, y: CONFIG.FLOOR_Y - 44 },
+    ],
+    bleedStations: [
+      { id: "BLEED-2", x: 812, y: CONFIG.FLOOR_Y },
+      { id: "BLEED-3", x: 1218, y: CONFIG.FLOOR_Y },
     ],
     machines: [
       {
@@ -1381,6 +1397,12 @@ class LevelRuntime {
       collected: false,
       bobPhase: Math.random() * Math.PI * 2,
     }));
+    this.bleedStations = (levelDef.bleedStations || []).map((b) => ({
+      ...b,
+      cooldown: 0,
+      maxCooldown: CONFIG.PRESSURE.BLEED_COOLDOWN,
+      ventFlash: 0,
+    }));
     this.briefingTimer = Array.isArray(levelDef.briefing) && levelDef.briefing.length > 0 ? 11.0 : 0;
     this.geysers = levelDef.geysers.map((g) => ({
       ...g,
@@ -1636,7 +1658,7 @@ class LevelRuntime {
     };
   }
 
-  update(dt, particles) {
+  update(dt, particles, hazardSpeedMult = 1, needleSpeedMult = 1) {
     // Animate geyser pads
     for (const geyser of this.geysers) {
       if (geyser.activeFlash > 0) {
@@ -1658,10 +1680,10 @@ class LevelRuntime {
       }
     }
 
-    // Cycle hazard steam vents: off -> warn -> active
+    // Cycle hazard steam vents: off -> warn -> active (scales with pressure zone)
     for (const hazard of this.hazards) {
       const cycle = hazard.offTime + hazard.warnTime + hazard.activeTime;
-      hazard.clock = (hazard.clock + dt) % cycle;
+      hazard.clock = (hazard.clock + dt * hazardSpeedMult) % cycle;
 
       if (hazard.clock < hazard.offTime) {
         hazard.state = "off";
@@ -1699,7 +1721,7 @@ class LevelRuntime {
       }
       if (!m.complete) {
         const beat = this.getActiveBeat(m);
-        m.needlePos += m.needleDir * beat.speed * dt;
+        m.needlePos += m.needleDir * beat.speed * needleSpeedMult * dt;
         if (m.needlePos >= 1) {
           m.needlePos = 1;
           m.needleDir = -1;
@@ -1738,9 +1760,17 @@ class LevelRuntime {
       this.tutorial.doneTimer = Math.max(0, this.tutorial.doneTimer - dt);
     }
 
-    // Animate collectible relief valves & briefing fade timer
+    // Animate collectible relief valves, bleed stations & briefing fade timer
     for (const v of this.reliefValves) {
       v.bobPhase += dt * 3.8;
+    }
+    for (const b of this.bleedStations) {
+      if (b.cooldown > 0) {
+        b.cooldown = Math.max(0, b.cooldown - dt);
+      }
+      if (b.ventFlash > 0) {
+        b.ventFlash = Math.max(0, b.ventFlash - dt * 2.2);
+      }
     }
     if (this.briefingTimer > 0) {
       this.briefingTimer = Math.max(0, this.briefingTimer - dt);
@@ -1871,7 +1901,10 @@ class GeothermalPressureSystem {
   reset(initialValue = CONFIG.PRESSURE.START_L1, ambientRate = CONFIG.PRESSURE.AMBIENT_RATE_L1) {
     this.value = clamp(initialValue, CONFIG.PRESSURE.MIN, CONFIG.PRESSURE.MAX);
     this.displayValue = this.value;
+    this.baseAmbientRate = ambientRate;
     this.ambientRate = ambientRate;
+    this.sealedCount = 0;
+    this.criticalHoldTimer = 0; // Fair countdown at 100 PSI before emergency vent
     this.lastDelta = 0;
     this.lastReason = "NOMINAL";
     this.feedbackTimer = 0;
@@ -1879,6 +1912,42 @@ class GeothermalPressureSystem {
     this.overpressureGrace = 0;
     this.overpressureCount = 0;
     this.criticalPulse = 0;
+  }
+
+  /** Permanently eases ambient pressure buildup as solenoids are sealed. */
+  setSealedCount(count) {
+    this.sealedCount = Math.max(0, count);
+    const factor = Math.max(0.25, 1 - this.sealedCount * CONFIG.PRESSURE.SEAL_RATE_REDUCTION);
+    this.ambientRate = this.baseAmbientRate * factor;
+  }
+
+  getHazardSpeedMult() {
+    const zone = this.getZone();
+    if (zone === "CRITICAL") {
+      return CONFIG.PRESSURE.HAZARD_SPEED_CRIT;
+    }
+    if (zone === "WARNING") {
+      return CONFIG.PRESSURE.HAZARD_SPEED_WARN;
+    }
+    return 1.0;
+  }
+
+  getNeedleSpeedMult() {
+    const zone = this.getZone();
+    if (zone === "CRITICAL") {
+      return CONFIG.PRESSURE.NEEDLE_SPEED_CRIT;
+    }
+    if (zone === "WARNING") {
+      return CONFIG.PRESSURE.NEEDLE_SPEED_WARN;
+    }
+    return 1.0;
+  }
+
+  getHoldProgress() {
+    if (this.criticalHoldTimer <= 0) {
+      return 0;
+    }
+    return clamp(this.criticalHoldTimer / CONFIG.PRESSURE.CRITICAL_HOLD_TIME, 0, 1);
   }
 
   getZone() {
@@ -1912,15 +1981,18 @@ class GeothermalPressureSystem {
     this.feedbackTimer = 2.0;
     this.flashTimer = 0.65;
 
-    if (this.value >= CONFIG.PRESSURE.MAX && this.overpressureGrace <= 0) {
-      return true; // Caller triggers emergency overpressure release
+    // Venting below 100 PSI immediately cancels any emergency hold countdown
+    if (this.value < CONFIG.PRESSURE.MAX) {
+      this.criticalHoldTimer = 0;
     }
-    return false;
+
+    return false; // Overpressure fires fairly via criticalHoldTimer countdown in update()
   }
 
   triggerOverpressureRelease() {
     this.overpressureCount += 1;
     this.value = CONFIG.PRESSURE.OVERPRESSURE_RESET;
+    this.criticalHoldTimer = 0;
     this.lastDelta = CONFIG.PRESSURE.OVERPRESSURE_RESET - CONFIG.PRESSURE.MAX;
     this.lastReason = "OVERPRESSURE VENT!";
     this.feedbackTimer = 2.5;
@@ -1943,7 +2015,12 @@ class GeothermalPressureSystem {
     if (isActive && this.ambientRate > 0) {
       this.value = clamp(this.value + this.ambientRate * dt, CONFIG.PRESSURE.MIN, CONFIG.PRESSURE.MAX);
       if (this.value >= CONFIG.PRESSURE.MAX && this.overpressureGrace <= 0) {
-        overpressured = true;
+        this.criticalHoldTimer += dt;
+        if (this.criticalHoldTimer >= CONFIG.PRESSURE.CRITICAL_HOLD_TIME) {
+          overpressured = true;
+        }
+      } else {
+        this.criticalHoldTimer = Math.max(0, this.criticalHoldTimer - dt * 2.0);
       }
     }
 
@@ -2032,6 +2109,33 @@ class ParticleSystem {
 /* -------------------------------------------------------------------------
    10. WorldRenderer & HUDRenderer
    ------------------------------------------------------------------------- */
+/**
+ * Finds the nearest ready emergency bleed valve station reachable by player or mouse.
+ */
+function findTargetBleedStation(player, level, mouse) {
+  let best = null;
+  let bestDist = Infinity;
+
+  for (const b of level.bleedStations) {
+    if (b.cooldown > 0) {
+      continue;
+    }
+    const anchorY = b.y - 30;
+    const playerDist = distance(player.centerX, player.centerY, b.x, anchorY);
+    const withinPlayer = playerDist <= CONFIG.PRESSURE.BLEED_RANGE;
+    const withinMouse =
+      mouse.inside &&
+      playerDist <= CONFIG.PULSE.MACHINE_RANGE_MOUSE_ORIGIN &&
+      distance(mouse.x, mouse.y, b.x, anchorY) <= 58;
+
+    if ((withinPlayer || withinMouse) && playerDist < bestDist) {
+      bestDist = playerDist;
+      best = b;
+    }
+  }
+  return best;
+}
+
 /**
  * Finds the nearest unlocked solenoid machine reachable by the player or hovered by mouse.
  */
@@ -3401,6 +3505,97 @@ const WorldRenderer = {
     ctx.restore();
   },
 
+  /** Draws manual emergency steam-bleed stations for fair active pressure management. */
+  drawBleedStations(ctx, stations, targetBleed, pressure, time) {
+    const isUrgent = pressure && pressure.getZone() !== "SAFE";
+    for (const b of stations) {
+      const ready = b.cooldown <= 0;
+      const isTargeted = targetBleed === b;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 6);
+      const accent = ready ? (isUrgent ? "#48ffc0" : CONFIG.COLORS.cyan) : "#627380";
+
+      ctx.save();
+      ctx.translate(b.x, b.y);
+
+      // Gentle floor halo when ready and pressure is elevated
+      if (ready && (isTargeted || isUrgent)) {
+        ctx.fillStyle = isUrgent ? "rgba(62, 240, 168, 0.22)" : "rgba(92, 225, 255, 0.16)";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 32 + pulse * 6, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Vertical steam standpipe column
+      ctx.fillStyle = "#263440";
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-14, -46, 28, 46, [6, 6, 0, 0]);
+      ctx.fill();
+      ctx.stroke();
+
+      // Base flange
+      ctx.fillStyle = "#19232b";
+      ctx.fillRect(-22, -8, 44, 8);
+
+      // Rotating pressure release wheel
+      ctx.save();
+      ctx.translate(0, -28);
+      ctx.rotate(b.ventFlash * 6);
+      ctx.strokeStyle = ready ? "#ffd166" : "#5e6e7a";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-11, 0);
+      ctx.lineTo(11, 0);
+      ctx.moveTo(0, -11);
+      ctx.lineTo(0, 11);
+      ctx.stroke();
+      ctx.restore();
+
+      // Cooldown recharge arc or READY indicator
+      if (!ready) {
+        const pct = 1 - b.cooldown / b.maxCooldown;
+        ctx.strokeStyle = "rgba(92, 225, 255, 0.35)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, -28, 17, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+        ctx.stroke();
+
+        ctx.fillStyle = "#9eb3c2";
+        ctx.font = "700 9px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(`RECHARGE ${Math.ceil(b.cooldown)}s`, 0, -54);
+      } else {
+        ctx.fillStyle = isTargeted ? "#0f382d" : "rgba(10, 20, 28, 0.88)";
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.roundRect(-48, -70, 96, 17, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = isTargeted ? "#c7ffe6" : accent;
+        ctx.font = "800 9.5px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(
+          isTargeted ? `VENT ${CONFIG.PRESSURE.BLEED_RELIEF} [E]` : "BLEED VALVE",
+          0,
+          -58.5
+        );
+      }
+
+      // Station label under base
+      ctx.fillStyle = ready ? accent : "#6c7f8c";
+      ctx.font = "700 9px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(b.id, 0, 11);
+
+      ctx.restore();
+    }
+  },
+
   /** Draws collectible brass Relief Valves (additional Level 2 pressure-venting objective). */
   drawReliefValves(ctx, valves, time) {
     for (const v of valves) {
@@ -4067,28 +4262,51 @@ const HUDRenderer = {
     ctx.font = "900 18px Consolas, monospace";
     ctx.fillText(`${Math.round(pressure.value)}`, boxX + 12, boxY + 38);
     ctx.fillStyle = CONFIG.COLORS.textMuted;
-    ctx.font = "700 9px Segoe UI, sans-serif";
-    ctx.fillText("PSI", boxX + 12, boxY + 50);
+    ctx.font = "700 8.5px Segoe UI, sans-serif";
+    ctx.fillText(`PSI  +${pressure.ambientRate.toFixed(1)}/s`, boxX + 12, boxY + 51);
 
-    // Right-side status zone pill
+    // Right-side status zone & active consequence readout
     ctx.textAlign = "right";
     ctx.fillStyle = zoneColor;
     ctx.font = "900 10.5px Segoe UI, sans-serif";
     ctx.fillText(zone, boxX + boxW - 12, boxY + 20);
 
+    const holdRatio = pressure.getHoldProgress();
     ctx.fillStyle = isCritical
       ? "#ffd0c4"
       : isWarning
         ? "#ffe6b0"
         : "#9eb3c2";
-    ctx.font = "700 8.5px Segoe UI, sans-serif";
-    ctx.fillText(
-      isCritical ? "ACTIVATE" : isWarning ? "RISING" : "STABLE",
-      boxX + boxW - 12,
-      boxY + 32
-    );
-    if (isCritical || isWarning) {
-      ctx.fillText(isCritical ? "SOLENOID!" : "PULSE SOON", boxX + boxW - 12, boxY + 42);
+    ctx.font = "700 8.2px Segoe UI, sans-serif";
+    if (holdRatio > 0) {
+      const secsLeft = Math.max(0, CONFIG.PRESSURE.CRITICAL_HOLD_TIME - pressure.criticalHoldTimer);
+      ctx.fillText("RELEASE IN", boxX + boxW - 12, boxY + 32);
+      ctx.fillStyle = "#ff8566";
+      ctx.font = "900 9.5px Consolas, monospace";
+      ctx.fillText(`${secsLeft.toFixed(1)}s!`, boxX + boxW - 12, boxY + 43);
+    } else if (isCritical) {
+      ctx.fillText("VENTS +30%", boxX + boxW - 12, boxY + 32);
+      ctx.fillText("PULSE/BLEED!", boxX + boxW - 12, boxY + 42);
+    } else if (isWarning) {
+      ctx.fillText("VENTS +15%", boxX + boxW - 12, boxY + 32);
+      ctx.fillText("EASE PSI SOON", boxX + boxW - 12, boxY + 42);
+    } else {
+      ctx.fillText("STABLE", boxX + boxW - 12, boxY + 32);
+      if (pressure.sealedCount > 0) {
+        ctx.fillStyle = CONFIG.COLORS.emerald;
+        ctx.fillText(`-${Math.round((1 - pressure.ambientRate / Math.max(0.01, pressure.baseAmbientRate)) * 100)}% RATE`, boxX + boxW - 12, boxY + 42);
+      }
+    }
+
+    // Emergency 100 PSI hold countdown bar along bottom edge of gauge housing
+    if (holdRatio > 0) {
+      const hBarW = boxW - 24;
+      const hBarX = boxX + 12;
+      const hBarY = boxY + boxH - 8;
+      ctx.fillStyle = "#2f1512";
+      ctx.fillRect(hBarX, hBarY, hBarW, 4);
+      ctx.fillStyle = CONFIG.COLORS.hazard;
+      ctx.fillRect(hBarX, hBarY, hBarW * (1 - holdRatio), 4);
     }
 
     // Small cause-and-effect delta pill underneath dial (shows exactly how player actions moved pressure)
@@ -4340,6 +4558,8 @@ class GeyserSolenoidGame {
       if (isSweet) {
         this.perfectLocks += 1;
       }
+      const sealedCount = this.level.machines.filter((m) => m.complete).length;
+      this.pressure.setSealedCount(sealedCount);
       this.pressure.adjust(CONFIG.PRESSURE.LOCK_BONUS_RELIEF, `${pin.id} SEALED`);
       this.pulseSystem.lastResultLabel = isSweet ? "PERFECT LOCK!" : "PIN LOCKED!";
       this.pulseSystem.lastResultColor = CONFIG.COLORS.emerald;
@@ -4379,7 +4599,28 @@ class GeyserSolenoidGame {
 
     const worldMouse = this.getWorldMouse();
     const targetMachine = findTargetMachine(this.player, this.level, worldMouse);
+    const targetBleed = findTargetBleedStation(this.player, this.level, worldMouse);
     const targetPin = findTargetPin(this.player, this.level, worldMouse);
+
+    // 0. If player stands at/clicks a ready Bleed Valve and not a solenoid, vent cleanly!
+    if (targetBleed && (!targetMachine || !this.level.isMachineUnlockedInSequence(targetMachine))) {
+      targetBleed.cooldown = targetBleed.maxCooldown;
+      targetBleed.ventFlash = 1;
+      this.pulseSystem.cooldown = CONFIG.PULSE.COOLDOWN;
+      this.pulseSystem.feedbackTimer = 0.9;
+      this.pressure.adjust(CONFIG.PRESSURE.BLEED_RELIEF, `${targetBleed.id} VENT`);
+      this.pulseSystem.lastResultLabel = `PRESSURE VENTED (${CONFIG.PRESSURE.BLEED_RELIEF} PSI)`;
+      this.pulseSystem.lastResultColor = CONFIG.COLORS.emerald;
+      this.pulseSystem.addWave(targetBleed.x, targetBleed.y - 28, 112, CONFIG.COLORS.emerald);
+      this.pulseSystem.addText(
+        targetBleed.x,
+        targetBleed.y - 68,
+        `${CONFIG.PRESSURE.BLEED_RELIEF} PSI VENTED`,
+        CONFIG.COLORS.emerald
+      );
+      this.particles.spawnBurst(targetBleed.x, targetBleed.y - 34, 18, "rgba(155, 244, 255, 0.85)", 200);
+      return;
+    }
 
     // Sync timing evaluation with the targeted solenoid machine when present
     const timingQuality = targetMachine
@@ -4601,7 +4842,12 @@ class GeyserSolenoidGame {
 
     this.runTime += dt;
     this.input.tick(dt);
-    this.level.update(dt, this.particles);
+    this.level.update(
+      dt,
+      this.particles,
+      this.pressure.getHazardSpeedMult(),
+      this.pressure.getNeedleSpeedMult()
+    );
     this.particles.update(dt);
     this.pulseSystem.update(dt);
 
@@ -4630,8 +4876,9 @@ class GeyserSolenoidGame {
 
     const worldMouse = this.getWorldMouse();
     const activeMachine = findTargetMachine(this.player, this.level, worldMouse);
+    const activeBleed = findTargetBleedStation(this.player, this.level, worldMouse);
     const activePin = findTargetPin(this.player, this.level, worldMouse);
-    this.player.nearPin = Boolean(activeMachine || activePin);
+    this.player.nearPin = Boolean(activeMachine || activeBleed || activePin);
 
     // Collect Relief Valves (Level 2 secondary objective — immediately vents -12 PSI)
     for (const valve of this.level.reliefValves) {
@@ -4737,7 +4984,10 @@ class GeyserSolenoidGame {
     const targetMachine = activePlay
       ? findTargetMachine(this.player, this.level, worldMouse)
       : null;
-    const targetPin = activePlay && !targetMachine
+    const targetBleed = activePlay && (!targetMachine || !this.level.isMachineUnlockedInSequence(targetMachine))
+      ? findTargetBleedStation(this.player, this.level, worldMouse)
+      : null;
+    const targetPin = activePlay && !targetMachine && !targetBleed
       ? findTargetPin(this.player, this.level, worldMouse)
       : null;
 
@@ -4751,6 +5001,7 @@ class GeyserSolenoidGame {
     WorldRenderer.drawPlatforms(ctx, this.level.platforms, env);
     WorldRenderer.drawGeysers(ctx, this.level.geysers, env, this.worldTime);
     WorldRenderer.drawHazards(ctx, this.level.hazards, env.theme, this.worldTime);
+    WorldRenderer.drawBleedStations(ctx, this.level.bleedStations, targetBleed, this.pressure, this.worldTime);
     WorldRenderer.drawMachineCables(ctx, this.level, targetMachine, this.worldTime);
     WorldRenderer.drawSolenoidMachines(ctx, this.level, targetMachine, this.worldTime);
     WorldRenderer.drawPins(ctx, this.level.pins, targetPin);
