@@ -5008,6 +5008,8 @@ class GeyserSolenoidGame {
       winStats: document.getElementById("winStats"),
       gameOverStats: document.getElementById("gameOverStats"),
       btnStart: document.getElementById("btnStart"),
+      btnSelectL1: document.getElementById("btnSelectL1"),
+      btnSelectL2: document.getElementById("btnSelectL2"),
       btnMute: document.getElementById("btnMute"),
       btnMutePaused: document.getElementById("btnMutePaused"),
       btnPause: document.getElementById("btnPause"),
@@ -5031,6 +5033,7 @@ class GeyserSolenoidGame {
     this.prevPressureZone = "SAFE";
 
     this.levelIndex = 0;
+    this.selectedStartLevel = 0;
     this.level = new LevelRuntime(LEVEL_DATA[0]);
     this.cameraX = 0;
     this.worldTime = 0;
@@ -5067,7 +5070,9 @@ class GeyserSolenoidGame {
       });
     };
 
-    blurAndRun(this.ui.btnStart, () => this.startNewGame());
+    blurAndRun(this.ui.btnStart, () => this.startNewGame(this.selectedStartLevel));
+    blurAndRun(this.ui.btnSelectL1, () => this.selectStartLevel(0));
+    blurAndRun(this.ui.btnSelectL2, () => this.selectStartLevel(1));
     blurAndRun(this.ui.btnMute, () => this.toggleMute());
     blurAndRun(this.ui.btnMutePaused, () => this.toggleMute());
     blurAndRun(this.ui.btnPause, () => this.togglePause());
@@ -5093,12 +5098,26 @@ class GeyserSolenoidGame {
     show(this.ui.hudControls, currentState === GAME_STATES.PLAYING);
   }
 
-  startNewGame() {
+  selectStartLevel(index) {
+    this.selectedStartLevel = clamp(index, 0, LEVEL_DATA.length - 1);
+    const l1 = this.selectedStartLevel === 0;
+    if (this.ui.btnSelectL1) {
+      this.ui.btnSelectL1.classList.toggle("is-selected", l1);
+      this.ui.btnSelectL1.setAttribute("aria-pressed", l1 ? "true" : "false");
+    }
+    if (this.ui.btnSelectL2) {
+      this.ui.btnSelectL2.classList.toggle("is-selected", !l1);
+      this.ui.btnSelectL2.setAttribute("aria-pressed", !l1 ? "true" : "false");
+    }
+    this.loadLevel(this.selectedStartLevel, false);
+  }
+
+  startNewGame(startIndex = 0) {
     this.runTime = 0;
     this.perfectLocks = 0;
     this.totalPinsLocked = 0;
     this.valvesCollected = 0;
-    this.loadLevel(0, true);
+    this.loadLevel(startIndex, true);
     this.state.setState(GAME_STATES.PLAYING);
     this.canvas.focus();
   }
@@ -5143,8 +5162,10 @@ class GeyserSolenoidGame {
   }
 
   handleConfirmKey() {
-    if (this.state.is(GAME_STATES.START) || this.state.is(GAME_STATES.WIN)) {
-      this.startNewGame();
+    if (this.state.is(GAME_STATES.START)) {
+      this.startNewGame(this.selectedStartLevel);
+    } else if (this.state.is(GAME_STATES.WIN)) {
+      this.startNewGame(0);
     } else if (this.state.is(GAME_STATES.GAME_OVER)) {
       this.restartCurrentLevel();
     } else if (this.state.is(GAME_STATES.PAUSED)) {

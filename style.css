@@ -282,6 +282,29 @@ body {
   color: var(--text-muted);
 }
 
+.level-select {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.9cqw;
+  margin: 0 auto 1.6cqw;
+}
+
+.btn-level {
+  background: rgba(24, 36, 46, 0.85);
+  border-color: rgba(158, 179, 194, 0.32);
+  color: var(--text-muted);
+  padding: 0.65cqw 1.3cqw;
+  font-size: clamp(11px, 1.15cqw, 14px);
+}
+
+.btn-level.is-selected {
+  background: rgba(24, 54, 68, 0.95);
+  border-color: var(--cyan);
+  color: #e6fbff;
+  box-shadow: 0 0 14px rgba(92, 225, 255, 0.22);
+}
+
 .hint-text {
   margin: 1.5cqw 0 0;
   font-size: clamp(10px, 1.08cqw, 13px);
