@@ -32,9 +32,16 @@ const CONFIG = Object.freeze({
     WIDTH: 36,
     HEIGHT: 48,
     SPEED: 325,
+    GROUND_ACCEL: 2400,
+    GROUND_DECEL: 2600,
+    AIR_ACCEL: 1700,
+    AIR_DECEL: 650,
+    TURN_BOOST: 1.35,
     GRAVITY: 1500,
     MAX_FALL_SPEED: 860,
     JUMP_VELOCITY: -600,
+    JUMP_CUT_MULTIPLIER: 0.52, // Short hop when releasing jump early
+    MAX_COLLISION_STEP: 8,     // Sub-step limit prevents platform tunneling
     COYOTE_TIME: 0.11,
     JUMP_BUFFER: 0.12,
     MAX_INTEGRITY: 100,
@@ -325,60 +332,142 @@ function rectsOverlap(a, b) {
 }
 
 /**
- * Resolves entity motion along X and Y axes against solid platforms.
- * Separating axes keeps corner handling simple and predictable.
+ * Moves a value toward a target by at most maxDelta.
+ */
+function moveToward(current, target, maxDelta) {
+  if (Math.abs(target - current) <= maxDelta) {
+    return target;
+  }
+  return current + Math.sign(target - current) * maxDelta;
+}
+
+/**
+ * Resolves entity motion along X and Y axes against solid platforms using
+ * sub-stepping so fast falls or lag spikes can never tunnel through platforms.
+ * Returns { justLanded, landingSpeed, hitCeiling, hitWall }.
  */
 function moveAndCollide(entity, platforms, dt) {
-  // Horizontal pass
-  entity.x += entity.vx * dt;
-  for (const plat of platforms) {
-    if (rectsOverlap(entity, plat)) {
-      if (entity.vx > 0) {
-        entity.x = plat.x - entity.w;
-      } else if (entity.vx < 0) {
-        entity.x = plat.x + plat.w;
-      }
-      entity.vx = 0;
-    }
-  }
-
-  // Clamp inside chamber side walls
-  if (entity.x < CONFIG.WALL_LEFT) {
-    entity.x = CONFIG.WALL_LEFT;
-    entity.vx = 0;
-  } else if (entity.x + entity.w > CONFIG.WALL_RIGHT) {
-    entity.x = CONFIG.WALL_RIGHT - entity.w;
-    entity.vx = 0;
-  }
-
-  // Vertical pass
   const wasGrounded = entity.onGround;
-  entity.onGround = false;
-  entity.y += entity.vy * dt;
+  const maxMove = Math.max(Math.abs(entity.vx * dt), Math.abs(entity.vy * dt));
+  const steps = Math.max(1, Math.ceil(maxMove / CONFIG.PLAYER.MAX_COLLISION_STEP));
+  const stepDt = dt / steps;
+  const eps = 0.001;
 
-  for (const plat of platforms) {
-    if (rectsOverlap(entity, plat)) {
+  let landedNow = false;
+  let peakLandingSpeed = 0;
+  let hitCeiling = false;
+  let hitWall = false;
+
+  for (let s = 0; s < steps; s += 1) {
+    // 1. Horizontal axis pass
+    entity.x += entity.vx * stepDt;
+    for (const plat of platforms) {
+      if (rectsOverlap(entity, plat)) {
+        if (entity.vx > 0) {
+          entity.x = plat.x - entity.w - eps;
+          hitWall = true;
+        } else if (entity.vx < 0) {
+          entity.x = plat.x + plat.w + eps;
+          hitWall = true;
+        }
+        entity.vx = 0;
+      }
+    }
+
+    // Clamp cleanly inside left/right chamber boundaries
+    if (entity.x < CONFIG.WALL_LEFT) {
+      entity.x = CONFIG.WALL_LEFT;
+      entity.vx = 0;
+      hitWall = true;
+    } else if (entity.x + entity.w > CONFIG.WALL_RIGHT) {
+      entity.x = CONFIG.WALL_RIGHT - entity.w;
+      entity.vx = 0;
+      hitWall = true;
+    }
+
+    // 2. Vertical axis pass
+    const prevVy = entity.vy;
+    let groundedThisStep = false;
+    entity.y += entity.vy * stepDt;
+
+    for (const plat of platforms) {
+      if (rectsOverlap(entity, plat)) {
+        if (entity.vy > 0) {
+          entity.y = plat.y - entity.h;
+          if (!wasGrounded && prevVy > peakLandingSpeed) {
+            peakLandingSpeed = prevVy;
+          }
+          entity.vy = 0;
+          groundedThisStep = true;
+          landedNow = true;
+        } else if (entity.vy < 0) {
+          entity.y = plat.y + plat.h + eps;
+          entity.vy = 0;
+          hitCeiling = true;
+        }
+      }
+    }
+
+    // Clamp cleanly against chamber ceiling and safety floor
+    if (entity.y < CONFIG.CEILING_Y) {
+      entity.y = CONFIG.CEILING_Y;
+      if (entity.vy < 0) {
+        entity.vy = 0;
+      }
+      hitCeiling = true;
+    } else if (entity.y + entity.h >= CONFIG.FLOOR_Y) {
+      entity.y = CONFIG.FLOOR_Y - entity.h;
       if (entity.vy > 0) {
-        entity.y = plat.y - entity.h;
-        if (!wasGrounded && entity.vy > 220) {
-          entity.landSquash = 0.22;
+        if (!wasGrounded && prevVy > peakLandingSpeed) {
+          peakLandingSpeed = prevVy;
         }
         entity.vy = 0;
-        entity.onGround = true;
-      } else if (entity.vy < 0) {
-        entity.y = plat.y + plat.h;
-        entity.vy = 0;
+      }
+      groundedThisStep = true;
+      landedNow = true;
+    }
+
+    entity.onGround = groundedThisStep;
+  }
+
+  // Final resting-contact probe prevents onGround flickering false on substeps
+  if (!entity.onGround && entity.vy >= 0) {
+    const feetY = entity.y + entity.h;
+    if (Math.abs(feetY - CONFIG.FLOOR_Y) <= 0.5) {
+      entity.onGround = true;
+    } else {
+      for (const plat of platforms) {
+        const horizOverlap = entity.x + entity.w > plat.x + eps && entity.x < plat.x + plat.w - eps;
+        if (horizOverlap && Math.abs(feetY - plat.y) <= 0.5) {
+          entity.onGround = true;
+          break;
+        }
       }
     }
   }
 
-  // Clamp against chamber ceiling
-  if (entity.y < CONFIG.CEILING_Y) {
-    entity.y = CONFIG.CEILING_Y;
-    if (entity.vy < 0) {
+  return {
+    justLanded: !wasGrounded && (landedNow || entity.onGround),
+    landingSpeed: peakLandingSpeed,
+    hitCeiling,
+    hitWall,
+  };
+}
+
+/**
+ * Safety check that nudges an entity cleanly above any platform it overlaps
+ * (for example, on spawn or after a forced reset).
+ */
+function ensureUnstuck(entity, platforms) {
+  for (const plat of platforms) {
+    if (rectsOverlap(entity, plat)) {
+      entity.y = Math.max(CONFIG.CEILING_Y, plat.y - entity.h);
       entity.vy = 0;
+      entity.onGround = true;
     }
   }
+  entity.x = clamp(entity.x, CONFIG.WALL_LEFT, CONFIG.WALL_RIGHT - entity.w);
+  entity.y = clamp(entity.y, CONFIG.CEILING_Y, CONFIG.FLOOR_Y - entity.h);
 }
 
 /* -------------------------------------------------------------------------
@@ -421,6 +510,8 @@ class InputManager {
 
     this.heldKeys = new Set();
     this.jumpBufferTimer = 0;
+    this.jumpCutPending = false;
+    this.lastHorizontalDir = 0; // Resolves simultaneous left+right smoothly
 
     this.mouse = {
       x: CONFIG.WIDTH / 2,
@@ -478,6 +569,12 @@ class InputManager {
       return;
     }
 
+    if (code === "KeyA" || code === "ArrowLeft") {
+      this.lastHorizontalDir = -1;
+    } else if (code === "KeyD" || code === "ArrowRight") {
+      this.lastHorizontalDir = 1;
+    }
+
     if (code === "Space" || code === "KeyW" || code === "ArrowUp") {
       this.jumpBufferTimer = CONFIG.PLAYER.JUMP_BUFFER;
     }
@@ -494,7 +591,14 @@ class InputManager {
   }
 
   handleKeyUp(event) {
-    this.heldKeys.delete(event.code);
+    const code = event.code;
+    this.heldKeys.delete(code);
+
+    if (code === "Space" || code === "KeyW" || code === "ArrowUp") {
+      if (!this.isJumpHeld()) {
+        this.jumpCutPending = true;
+      }
+    }
   }
 
   handleMouseMove(event) {
@@ -523,14 +627,34 @@ class InputManager {
   }
 
   getMoveAxis() {
-    let axis = 0;
-    if (this.heldKeys.has("KeyA") || this.heldKeys.has("ArrowLeft")) {
-      axis -= 1;
+    const left = this.heldKeys.has("KeyA") || this.heldKeys.has("ArrowLeft");
+    const right = this.heldKeys.has("KeyD") || this.heldKeys.has("ArrowRight");
+    if (left && right) {
+      return this.lastHorizontalDir;
     }
-    if (this.heldKeys.has("KeyD") || this.heldKeys.has("ArrowRight")) {
-      axis += 1;
+    if (left) {
+      return -1;
     }
-    return axis;
+    if (right) {
+      return 1;
+    }
+    return 0;
+  }
+
+  isJumpHeld() {
+    return (
+      this.heldKeys.has("Space") ||
+      this.heldKeys.has("KeyW") ||
+      this.heldKeys.has("ArrowUp")
+    );
+  }
+
+  consumeJumpCut() {
+    if (this.jumpCutPending) {
+      this.jumpCutPending = false;
+      return true;
+    }
+    return false;
   }
 
   consumeJumpBuffer() {
@@ -550,6 +674,8 @@ class InputManager {
   clearHeldInputs() {
     this.heldKeys.clear();
     this.jumpBufferTimer = 0;
+    this.jumpCutPending = false;
+    this.lastHorizontalDir = 0;
     this.mouse.down = false;
   }
 }
@@ -577,6 +703,9 @@ class Player {
     this.geyserCooldown = 0;
     this.landSquash = 0;
     this.pulseGlow = 0;
+    this.runCycle = 0;
+    this.nearPin = false;
+    this.fromGeyser = false;
   }
 
   get centerX() {
@@ -597,10 +726,11 @@ class Player {
     this.vx = pushDir * 240;
     this.vy = -340;
     this.onGround = false;
+    this.fromGeyser = false;
     return true;
   }
 
-  update(dt, input, platforms) {
+  update(dt, input, platforms, particles) {
     // Update timers
     if (this.invulnTimer > 0) {
       this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -608,23 +738,47 @@ class Player {
     if (this.geyserCooldown > 0) {
       this.geyserCooldown = Math.max(0, this.geyserCooldown - dt);
     }
-    if (this.landSquash > 0) {
-      this.landSquash = Math.max(0, this.landSquash - dt * 1.4);
+    if (this.landSquash !== 0) {
+      this.landSquash = moveToward(this.landSquash, 0, dt * 1.45);
     }
     if (this.pulseGlow > 0) {
       this.pulseGlow = Math.max(0, this.pulseGlow - dt * 2.8);
     }
 
-    // Horizontal movement
+    // Smooth horizontal movement with separate ground/air acceleration & friction
     const moveAxis = input.getMoveAxis();
     if (moveAxis !== 0) {
+      // Subtle turnaround puff when sharply reversing on the ground
+      if (this.onGround && Math.sign(this.vx) !== 0 && Math.sign(this.vx) !== moveAxis && Math.abs(this.vx) > 150 && particles) {
+        particles.spawn({
+          x: this.centerX,
+          y: this.y + this.h - 2,
+          vx: -moveAxis * (30 + Math.random() * 35),
+          vy: -18 - Math.random() * 20,
+          radius: 3 + Math.random() * 2,
+          life: 0.28,
+          color: "rgba(210, 224, 232, 0.55)",
+          grow: 6,
+        });
+      }
       this.facing = moveAxis;
     }
 
-    // Preserve brief knockback feel right after taking hazard damage
     const targetVx = moveAxis * CONFIG.PLAYER.SPEED;
-    const accel = this.invulnTimer > 0.72 ? 6.0 : 20.0;
-    this.vx += (targetVx - this.vx) * Math.min(1, accel * dt);
+    const reversingOnGround = this.onGround && moveAxis !== 0 && Math.sign(this.vx) === -moveAxis;
+    let accelRate;
+    if (this.invulnTimer > 0.72) {
+      // Brief knockback preservation right after hazard hit
+      accelRate = 650;
+    } else if (this.onGround) {
+      accelRate =
+        moveAxis !== 0
+          ? CONFIG.PLAYER.GROUND_ACCEL * (reversingOnGround ? CONFIG.PLAYER.TURN_BOOST : 1)
+          : CONFIG.PLAYER.GROUND_DECEL;
+    } else {
+      accelRate = moveAxis !== 0 ? CONFIG.PLAYER.AIR_ACCEL : CONFIG.PLAYER.AIR_DECEL;
+    }
+    this.vx = moveToward(this.vx, targetVx, accelRate * dt);
 
     // Coyote time lets jumps feel forgiving just after stepping off a ledge
     if (this.onGround) {
@@ -637,14 +791,61 @@ class Player {
       this.vy = CONFIG.PLAYER.JUMP_VELOCITY;
       this.onGround = false;
       this.coyoteTimer = 0;
-      this.landSquash = -0.16; // Stretch upward briefly
+      this.fromGeyser = false;
+      this.landSquash = -0.17; // Stretch upward briefly
+      if (particles) {
+        for (let i = 0; i < 5; i += 1) {
+          particles.spawn({
+            x: this.centerX + (Math.random() - 0.5) * 18,
+            y: this.y + this.h - 1,
+            vx: (Math.random() - 0.5) * 65,
+            vy: -18 - Math.random() * 24,
+            radius: 3 + Math.random() * 2.5,
+            life: 0.3,
+            color: "rgba(180, 232, 245, 0.55)",
+            grow: 8,
+          });
+        }
+      }
+    }
+
+    // Variable jump height: releasing jump early trims normal jump arc cleanly
+    if (input.consumeJumpCut() && this.vy < -120 && !this.fromGeyser) {
+      this.vy *= CONFIG.PLAYER.JUMP_CUT_MULTIPLIER;
     }
 
     // Gravity
     this.vy = Math.min(CONFIG.PLAYER.MAX_FALL_SPEED, this.vy + CONFIG.PLAYER.GRAVITY * dt);
 
-    // Move and resolve platform collisions
-    moveAndCollide(this, platforms, dt);
+    // Move and resolve platform collisions with sub-stepping
+    const result = moveAndCollide(this, platforms, dt);
+    if (result.justLanded) {
+      this.fromGeyser = false;
+      if (result.landingSpeed > 220) {
+        this.landSquash = clamp((result.landingSpeed / 860) * 0.28, 0.12, 0.28);
+        if (particles) {
+          for (let i = 0; i < 6; i += 1) {
+            particles.spawn({
+              x: this.centerX + (Math.random() - 0.5) * 20,
+              y: this.y + this.h - 1,
+              vx: (i % 2 === 0 ? -1 : 1) * (28 + Math.random() * 48),
+              vy: -12 - Math.random() * 18,
+              radius: 2.5 + Math.random() * 2.5,
+              life: 0.32,
+              color: "rgba(195, 212, 222, 0.52)",
+              grow: 7,
+            });
+          }
+        }
+      }
+    }
+
+    // Advance run cycle smoothly proportional to ground speed
+    if (this.onGround && Math.abs(this.vx) > 20) {
+      this.runCycle += (Math.abs(this.vx) / CONFIG.PLAYER.SPEED) * dt * 13;
+    } else if (this.onGround) {
+      this.runCycle = 0;
+    }
   }
 
   draw(ctx) {
@@ -664,18 +865,49 @@ class Player {
     const scaleX = 1 + this.landSquash * 0.65;
     const footX = this.x + this.w / 2;
     const footY = this.y + this.h;
+    const speedRatio = clamp(this.vx / CONFIG.PLAYER.SPEED, -1, 1);
+    const lean = speedRatio * 0.085;
+    const stride = this.onGround && Math.abs(this.vx) > 20 ? Math.sin(this.runCycle) : 0;
+    const bob = this.onGround && Math.abs(this.vx) > 20 ? Math.abs(Math.cos(this.runCycle)) * 2.2 : 0;
 
     ctx.save();
     ctx.translate(footX, footY);
-    ctx.scale(scaleX, scaleY);
 
-    // Grounded contact shadow
+    // Grounded contact shadow (stays flat on floor/platform)
     if (this.onGround) {
-      ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+      ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
       ctx.beginPath();
       ctx.ellipse(0, 0, this.w * 0.56, 5, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    ctx.rotate(lean);
+    ctx.scale(scaleX, scaleY);
+    ctx.translate(0, -bob);
+
+    // Animated boots / legs
+    const leftBootY = this.onGround ? -8 - Math.max(0, stride) * 4 : this.vy < 0 ? -10 : -7;
+    const rightBootY = this.onGround ? -8 - Math.max(0, -stride) * 4 : this.vy < 0 ? -6 : -9;
+    const leftBootX = -12 + (this.onGround ? stride * 4 : -2);
+    const rightBootX = 2 + (this.onGround ? -stride * 4 : 2);
+    ctx.fillStyle = "#2b3945";
+    ctx.strokeStyle = "#547084";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(leftBootX, leftBootY, 10, 8, 2);
+    ctx.roundRect(rightBootX, rightBootY, 10, 8, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Backpack pressure tank on trailing side
+    const tankX = this.facing >= 0 ? -this.w / 2 - 5 : this.w / 2 - 1;
+    ctx.fillStyle = "#4b5f6e";
+    ctx.strokeStyle = "#9eb3c2";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(tankX, -this.h + 15, 6, 20, 3);
+    ctx.fill();
+    ctx.stroke();
 
     // Main rig chassis
     ctx.fillStyle = "#c8863c";
@@ -686,11 +918,6 @@ class Player {
     ctx.fill();
     ctx.stroke();
 
-    // Boots / feet
-    ctx.fillStyle = "#2b3945";
-    ctx.fillRect(-13, -8, 10, 8);
-    ctx.fillRect(3, -8, 10, 8);
-
     // Top dome & brass cap
     ctx.fillStyle = "#324454";
     ctx.beginPath();
@@ -700,6 +927,23 @@ class Player {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
+    // Solenoid interaction coil / antenna tip glows when near an unlocked pin
+    ctx.strokeStyle = "#f4c47d";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -this.h);
+    ctx.lineTo(0, -this.h - 7);
+    ctx.stroke();
+    ctx.fillStyle =
+      this.pulseGlow > 0.1
+        ? CONFIG.COLORS.emerald
+        : this.nearPin
+          ? CONFIG.COLORS.cyan
+          : "#8f6537";
+    ctx.beginPath();
+    ctx.arc(0, -this.h - 8, this.nearPin ? 3.8 : 2.8, 0, Math.PI * 2);
+    ctx.fill();
+
     // Glowing visor facing movement direction
     const visorX = this.facing >= 0 ? -2 : -14;
     ctx.fillStyle = this.pulseGlow > 0.1 ? CONFIG.COLORS.emerald : CONFIG.COLORS.cyan;
@@ -708,7 +952,7 @@ class Player {
     ctx.fill();
 
     // Chest solenoid core indicator
-    ctx.fillStyle = this.pulseGlow > 0.1 ? "#ffffff" : "#5ce1ff";
+    ctx.fillStyle = this.pulseGlow > 0.1 ? "#ffffff" : this.nearPin ? CONFIG.COLORS.emerald : "#5ce1ff";
     ctx.beginPath();
     ctx.arc(0, -18, 5.5 + this.pulseGlow * 3, 0, Math.PI * 2);
     ctx.fill();
@@ -2377,6 +2621,7 @@ class GeyserSolenoidGame {
     const levelDef = LEVEL_DATA[this.levelIndex];
     this.level = new LevelRuntime(levelDef);
     this.player.reset(levelDef.spawn.x, levelDef.spawn.y);
+    ensureUnstuck(this.player, this.level.platforms);
     this.pulseSystem.reset(levelDef.timing);
     this.transitionTimer = 0;
     this.input.clearHeldInputs();
@@ -2516,13 +2761,15 @@ class GeyserSolenoidGame {
       return;
     }
 
-    this.player.update(dt, this.input, this.level.platforms);
+    this.player.update(dt, this.input, this.level.platforms, this.particles);
+    this.player.nearPin = Boolean(findTargetPin(this.player, this.level, this.input.mouse));
 
     // Check geyser lift pads
     for (const geyser of this.level.geysers) {
       if (this.player.geyserCooldown <= 0 && rectsOverlap(this.player, geyser)) {
         this.player.vy = geyser.boost;
         this.player.onGround = false;
+        this.player.fromGeyser = true;
         this.player.geyserCooldown = 0.28;
         this.player.landSquash = -0.22;
         geyser.activeFlash = 1;
